@@ -116,7 +116,9 @@ class RequestRequirementsTest extends TestCase
                 'elevator_required' => true,
                 'water_meter' => true,
                 'electricity_meter_type' => 'card',
-                'gas_available' => false,
+                // Browser select values are serialized as strings, and "0" is
+                // the explicit "لا يوجد" option (boolean false means empty).
+                'gas_available' => '0',
                 'budget_declared' => 3000000,
                 'budget_targeted' => 3200000,
             ])
