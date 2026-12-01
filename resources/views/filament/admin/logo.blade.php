@@ -23,10 +23,10 @@
         x-transition:leave-end="opacity-0 -translate-x-2"
         class="flex flex-col text-right leading-none overflow-hidden"
     >
-        <span class="font-['beIN'] text-[21px] font-bold tracking-tight text-white drop-shadow-xs leading-snug">
+        <span class="cible-brand-title font-['beIN'] text-[21px] font-bold tracking-tight text-white drop-shadow-xs leading-snug">
             سيبل العقارية
         </span>
-        <span class="font-['Jost'] text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C4A369] mt-0.5">
+        <span class="cible-brand-tagline font-['Jost'] text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C4A369] mt-0.5">
             Cible Real Estate
         </span>
     </div>

@@ -61,6 +61,23 @@
     --fi-font-family: 'beIN', 'Jost', sans-serif;
 }
 
+/* Keep the shared brand mark readable on the light Filament auth card. */
+.fi-simple-main .cible-brand-title {
+    color: var(--brand-structural) !important;
+}
+
+.fi-simple-main .cible-brand-tagline {
+    color: #896939 !important;
+}
+
+.dark .fi-simple-main .cible-brand-title {
+    color: #fff !important;
+}
+
+.dark .fi-simple-main .cible-brand-tagline {
+    color: #dfc694 !important;
+}
+
 /* Base RTL & Typography Polish */
 [dir="rtl"] {
     font-family: 'beIN', 'Jost', system-ui, sans-serif;

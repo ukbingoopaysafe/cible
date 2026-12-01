@@ -13,6 +13,14 @@ class BrandExperienceTest extends TestCase
             ->assertHeader('Location', '/admin/login');
     }
 
+    public function test_login_brand_has_context_classes_for_readable_logo_contrast(): void
+    {
+        $this->get('/admin/login')
+            ->assertOk()
+            ->assertSee('cible-brand-title', false)
+            ->assertSee('cible-brand-tagline', false);
+    }
+
     public function test_brand_assets_are_served_from_the_project_assets(): void
     {
         $this->get(route('brand.logo'))
