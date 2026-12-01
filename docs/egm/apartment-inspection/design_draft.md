@@ -111,7 +111,7 @@ The form presents a boolean **ربط بوسيط الطلب** control, not a brok
 
 ## Detailed Implementation Plan
 
-Product code and product documentation will be changed on `main`. This EGM design and its review reports remain on `docs/egm-apartment-inspection`.
+Product code, product documentation, this draft, and review reports are kept on `main` under `docs/egm/apartment-inspection/`. The approved design is `apartment-inspection-contact-capture.md`.
 
 ### Target Files to Create or Modify
 

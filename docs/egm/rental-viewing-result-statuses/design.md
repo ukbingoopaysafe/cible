@@ -1,7 +1,7 @@
 # Rental Viewing Result Statuses
 
 * **Author:** ukbingoopaysafe
-* **Status:** In Progress
+* **Status:** Implemented on `main`; automated acceptance is tracked in [`docs/ACCEPTANCE_TESTS.md`](../../ACCEPTANCE_TESTS.md).
 * **Date:** 2026-11-10
 
 ## Overview

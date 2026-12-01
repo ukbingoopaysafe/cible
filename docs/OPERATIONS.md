@@ -54,10 +54,13 @@ R2 متوافق مع S3 وتدعمه إعدادات Laravel الحالية عب�
 
 يجب أن تكون ملفات التطبيق وملفات الـ migration ضمن نفس التحديث المنشور. لا تشغّل نسخة التطبيق الجديدة قبل إضافة المخطط المطلوب.
 
-1. على جهاز الإنتاج، اسحب التحديث إلى الفرع `main`.
-2. من مجلد المشروع شغّل `php artisan migrate --force`.
-3. شغّل `php artisan migrate:status` وتأكد أن migrations من `2026_11_16_010000` إلى `2026_11_16_090000` حالتها `Ran`، بما فيها `060100` و`090000`.
-4. فعّل Laravel scheduler كل دقيقة عبر `php artisan schedule:run` (مهمة cron على Linux أو Task Scheduler على Windows). يعالج `workflow:process-notifications` حتى 100 حدث في التشغيل ويترك الباقي للتشغيل التالي.
-5. راقب `storage/logs/workflow-notifications.log` وسجل Laravel. يُسجل تحذير إذا بقي أقدم حدث مستحق أكثر من خمس دقائق. يمكن تشغيل `php artisan workflow:process-notifications` يدويًا للتحقق أو معالجة المتأخرات.
+1. أوقف الكتابة مؤقتًا أثناء النشر (مثلًا `php artisan down`) إذا كانت تغييرات المخطط لا تتوافق مع النسخة السابقة.
+2. على جهاز الإنتاج، اسحب التحديث إلى الفرع `main`.
+3. حدّث تبعيات PHP حسب `composer.lock` عبر `composer install --no-dev --optimize-autoloader`.
+4. لأن `public/build` غير متعقب في Git، حدّث Node.js/npm حسب متطلبات المشروع وشغّل `npm ci` ثم `npm run build` على الخادم. إذا كان البناء يتم في pipeline خارجي، انقل artifact `public/build` المطابق لهذا الإصدار إلى الخادم بدل ذلك.
+5. من مجلد المشروع شغّل `php artisan migrate --force`، ثم `php artisan migrate:status` وتأكد أن migrations من `2026_11_16_010000` إلى `2026_11_16_090000` حالتها `Ran`، بما فيها `060100` و`090000`.
+6. شغّل `php artisan up` بعد نجاح التبعيات والبناء والمهاجرات. عند تعطل أي خطوة، أبقِ التطبيق في وضع الصيانة حتى إصلاحها.
+7. فعّل Laravel scheduler كل دقيقة عبر `php artisan schedule:run` (مهمة cron على Linux أو Task Scheduler على Windows). يعالج `workflow:process-notifications` حتى 100 حدث في التشغيل ويترك الباقي للتشغيل التالي.
+8. راقب `storage/logs/workflow-notifications.log` وسجل Laravel. يُسجل تحذير إذا بقي أقدم حدث مستحق أكثر من خمس دقائق. يمكن تشغيل `php artisan workflow:process-notifications` يدويًا للتحقق أو معالجة المتأخرات.
 
 تعتمد الاستئنافات والتذكيرات والتصعيدات على استمرار scheduler بعد النشر. تستخدم المواعيد المنطقة الزمنية المضبوطة في `APP_TIMEZONE`، الافتراضي `Africa/Cairo`. لا تُحذف سجلات التنبيهات عند إغلاق الطلب أو تغيير الموعد؛ تُعلّم التنبيهات القديمة كمقروءة وتبقى محفوظة. migration `080000` يضيف فهرس البحث عن مفاتيح أحداث الإشعارات، و`090000` يكمل ترحيل ملفات المتابعة القديمة بأمان؛ شغّل كل migrations بالطريقة نفسها على جهاز الإنتاج بعد سحب التحديث.

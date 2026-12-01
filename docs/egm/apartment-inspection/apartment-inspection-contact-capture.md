@@ -1,7 +1,7 @@
 # Apartment Inspection Contact Capture
 
 * **Author:** ukbingoopaysafe
-* **Status:** Ready for implementation
+* **Status:** Implemented on `main`; automated acceptance is tracked in [`docs/ACCEPTANCE_TESTS.md`](../../ACCEPTANCE_TESTS.md).
 * **Date:** 2026-11-10
 
 --------------------------------------------------------------------------------
@@ -175,7 +175,7 @@ The form presents the boolean **ربط بوسيط الطلب** control, not a br
 
 ## Detailed Implementation Plan
 
-Product code and product documentation will be changed on `main`. This EGM design and its review reports remain on `docs/egm-apartment-inspection`.
+Product code, product documentation, this design, and its review reports are kept on `main` under `docs/egm/apartment-inspection/`.
 
 ### Target Files to Create or Modify
 
