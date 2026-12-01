@@ -9,6 +9,7 @@ class ResaleFieldInspection extends Model
 {
     protected $guarded = ['id'];
     protected function casts(): array { return ['inspected_at' => 'datetime']; }
+    public function request(): BelongsTo { return $this->belongsTo(ResaleRequest::class, 'request_id'); }
     public function recommendation(): BelongsTo { return $this->belongsTo(ResaleRecommendation::class, 'recommendation_id'); }
     public function recorder(): BelongsTo { return $this->belongsTo(User::class, 'recorded_by'); }
     public function linkedBroker(): BelongsTo { return $this->belongsTo(ResaleBroker::class, 'linked_broker_id'); }

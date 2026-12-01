@@ -2457,6 +2457,7 @@ td.record-code-cell {
 }
 
 .fi-fo-date-time-picker-panel {
+    direction: ltr !important;
     box-sizing: border-box;
     width: min(16rem, var(--cible-picker-available-width, calc(100vw - 1rem))) !important;
     max-width: var(--cible-picker-available-width, calc(100vw - 1rem)) !important;

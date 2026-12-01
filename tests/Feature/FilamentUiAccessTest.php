@@ -407,9 +407,6 @@ class FilamentUiAccessTest extends TestCase
         ])->assertHasNoTableActionErrors();
 
         $viewing = RentalViewing::query()->sole();
-        $page->callAction(TestAction::make('completeViewing')->table($request), [
-            'viewing_id' => $viewing->id,
-        ])->assertHasNoTableActionErrors();
         $page->callAction(TestAction::make('recordViewingResult')->table($request), [
             'viewing_id' => $viewing->id,
             'result' => 'awaiting_customer_reply',

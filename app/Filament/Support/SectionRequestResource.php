@@ -493,7 +493,6 @@ abstract class SectionRequestResource extends Resource
                 static::changeRecommendationStatusAction(),
                 static::scheduleViewingAction(),
                 static::setViewingScheduleAction(),
-                static::completeViewingAction(),
                 static::postponeViewingAction(),
                 static::cancelViewingAction(),
                 static::recordViewingResultAction(),
@@ -621,9 +620,9 @@ abstract class SectionRequestResource extends Resource
             ->label('فحص الشقة')
             ->modalHeading('فحص الشقة')
             ->icon('heroicon-o-clipboard-document-check')
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->recommendations()->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
-                Select::make('recommendation_id')->label('الوحدة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable()->required(),
+                Select::make('recommendation_id')->label('الوحدة (اختياري)')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160)->required(),
                 DateTimePicker::make('inspected_at')->label('وقت الفحص')->default(now())->native(false)->seconds(false)->maxDate(now())->required(),
                 Select::make('photo_match')->label('مدى مطابقة الوحدة للصور')->options(['matches' => 'مطابقة', 'partly_matches' => 'مطابقة جزئيًا', 'does_not_match' => 'غير مطابقة'])->required(),
@@ -650,9 +649,12 @@ abstract class SectionRequestResource extends Resource
             ->action(function (Model $record, array $data): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                $recommendationClass = static::department() === Department::Rental ? RentalRecommendation::class : ResaleRecommendation::class;
-                abort_unless($recommendationClass::query()->whereKey($data['recommendation_id'])->where('request_id', $record->getKey())->exists(), 404);
-                app(RecommendationService::class)->recordInspection($actor, static::department(), (int) $data['recommendation_id'], $data);
+                $recommendationId = filled($data['recommendation_id'] ?? null) ? (int) $data['recommendation_id'] : null;
+                if ($recommendationId !== null) {
+                    $recommendationClass = static::department() === Department::Rental ? RentalRecommendation::class : ResaleRecommendation::class;
+                    abort_unless($recommendationClass::query()->whereKey($recommendationId)->where('request_id', $record->getKey())->exists(), 404);
+                }
+                app(RecommendationService::class)->recordInspection($actor, static::department(), $recommendationId, $data, (int) $record->getKey());
                 $record->refresh();
             })
             ->successNotificationTitle('تم تسجيل فحص الشقة');
@@ -661,12 +663,12 @@ abstract class SectionRequestResource extends Resource
     public static function scheduleViewingAction(): Action
     {
         return Action::make('scheduleViewing')
-            ->label('تسجيل محاولة معاينة')
+            ->label('تسجيل معاينة')
             ->icon('heroicon-o-calendar-days')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(now()->addMinute()),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today()),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160),
             ])
             ->action(function (Model $record, array $data): void {
@@ -675,17 +677,17 @@ abstract class SectionRequestResource extends Resource
                 app(RecommendationService::class)->scheduleViewing($actor, static::department(), (int) $record->getKey(), $data);
                 $record->refresh();
             })
-            ->successNotificationTitle('تم تحديد موعد المعاينة');
+            ->successNotificationTitle('تم تسجيل المعاينة');
     }
 
     public static function setViewingScheduleAction(): Action
     {
         return Action::make('setViewingSchedule')
-            ->label('تحديد موعد لمحاولة قائمة')
+            ->label('تحديد موعد المعاينة')
             ->icon('heroicon-o-calendar')
             ->schema([
-                Select::make('viewing_id')->label('محاولة المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(now()->addMinute())->required(),
+                Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
             ->action(function (Model $record, array $data): void {
@@ -724,7 +726,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-arrow-uturn-left')
             ->schema([
                 Select::make('viewing_id')->label('المحاولة المؤجلة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(now()->addMinute()),
+                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today()),
                 TextInput::make('field_representative_name')->label('المندوب الميداني (اختياري)')->maxLength(160),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
@@ -745,13 +747,14 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-x-circle')
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
+                Textarea::make('cancellation_reason')->label('سبب الإلغاء')->rows(3)->required()->maxLength(10000),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
             ->action(function (Model $record, array $data): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 abort_unless(static::viewingBelongsToRequest($record, (int) $data['viewing_id']), 404);
-                app(RecommendationService::class)->cancelViewing($actor, static::department(), (int) $data['viewing_id']);
+                app(RecommendationService::class)->cancelViewing($actor, static::department(), (int) $data['viewing_id'], $data['cancellation_reason'] ?? null);
                 $record->refresh();
             })
             ->successNotificationTitle('تم إلغاء المعاينة');
@@ -762,9 +765,9 @@ abstract class SectionRequestResource extends Resource
         return Action::make('recordViewingResult')
             ->label('تسجيل نتيجة معاينة')
             ->icon('heroicon-o-chat-bubble-left-right')
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->where('appointment_status', 'completed')->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled', 'completed'])->exists())
             ->schema([
-                Select::make('viewing_id')->label('المعاينة المكتملة')->options(fn (Model $record): array => static::viewingOptions($record, ['completed']))->searchable()->required(),
+                Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled', 'completed']))->searchable()->required(),
                 Select::make('result')->label('النتيجة')->options(static::department() === Department::Rental
                     ? [
                         'reserved' => 'حجز',
@@ -1140,7 +1143,6 @@ abstract class SectionRequestResource extends Resource
             ->schema([
                 Textarea::make('pause_reason')->label('سبب الإيقاف المؤقت')->rows(3)->required()->maxLength(10000),
                 DateTimePicker::make('resume_at')->label('موعد استئناف الطلب')->native(false)->seconds(false)->minDate(now()->addMinute())->required(),
-                DateTimePicker::make('resume_follow_up_at')->label('موعد المتابعة بعد الاستئناف')->native(false)->seconds(false)->required(),
                 Textarea::make('notes')->label('ملاحظات إضافية')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
@@ -1153,7 +1155,7 @@ abstract class SectionRequestResource extends Resource
                     (int) $record->getKey(),
                     $data['pause_reason'],
                     $data['resume_at'],
-                    $data['resume_follow_up_at'],
+                    null,
                     $data['notes'] ?? null,
                 );
                 $record->refresh();

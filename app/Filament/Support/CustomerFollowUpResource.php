@@ -114,16 +114,11 @@ abstract class CustomerFollowUpResource extends Resource
                     ->label('تصنيف المتابعة')
                     ->state(fn (Model $record): string => static::isHistoryOnlyRecord($record)
                         ? 'سجل تاريخي للقراءة فقط'
-                        : ($record->category?->label() ?? 'سجل تاريخي غير مصنف'))
+                        : static::categoryDisplayLabel($record))
                     ->badge()
                     ->color(fn (Model $record): string => static::isHistoryOnlyRecord($record)
                         ? 'gray'
-                        : match ($record->category) {
-                            CustomerFollowUpCategory::Successful => 'success',
-                            CustomerFollowUpCategory::Unsuccessful => 'danger',
-                            CustomerFollowUpCategory::LegacyWithoutRequest => 'info',
-                            default => 'gray',
-                        })
+                        : static::categoryDisplayColor($record))
                     ->sortable(),
 
                 TextColumn::make('request_code')
@@ -215,9 +210,9 @@ abstract class CustomerFollowUpResource extends Resource
             ->filters([
                 SelectFilter::make('category')
                     ->label('تصنيف المتابعة')
-                    ->options(collect(CustomerFollowUpCategory::cases())->mapWithKeys(fn (CustomerFollowUpCategory $category): array => [$category->value => $category->label()])->all())
+                    ->options(static::categoryFilterOptions())
                     ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
-                        ? $query->where('category', $data['value'])
+                        ? static::applyCategoryFilter($query, (string) $data['value'])
                         : $query),
 
                 SelectFilter::make('urgency')
@@ -412,6 +407,114 @@ abstract class CustomerFollowUpResource extends Resource
             ->get()
             ->mapWithKeys(fn (Model $deal): array => [$deal->id => app(\App\Support\DateTimePresenter::class)->bidiText(app(\App\Support\DateTimePresenter::class)->formatDate($deal->deal_date)).' — '.number_format((float) $deal->agreed_total_value, 2).' '.$deal->currency])
             ->all();
+    }
+
+    public static function rentalEndDate(?Model $deal): ?Carbon
+    {
+        if (! $deal || ! $deal->deal_date || ! $deal->rental_term) {
+            return null;
+        }
+
+        $count = max(1, (int) ($deal->rental_term_count ?? 1));
+        $start = Carbon::parse($deal->deal_date)->startOfDay();
+
+        return match ((string) $deal->rental_term) {
+            'daily' => $start->copy()->addDays($count),
+            'monthly' => $start->copy()->addMonths($count),
+            'half_yearly' => $start->copy()->addMonths($count * 6),
+            'yearly' => $start->copy()->addYears($count),
+            default => null,
+        };
+    }
+
+    public static function isInRentalPeriod(Model $record): bool
+    {
+        if (static::department() !== Department::Rental || $record->category !== CustomerFollowUpCategory::Successful) {
+            return false;
+        }
+
+        $endDate = static::rentalEndDate($record->deal);
+
+        return $endDate !== null && $endDate->greaterThanOrEqualTo(today());
+    }
+
+    public static function categoryDisplayLabel(Model $record): string
+    {
+        if (static::department() === Department::Rental) {
+            return match ($record->category) {
+                CustomerFollowUpCategory::Successful => static::isInRentalPeriod($record)
+                    ? 'العملاء في فترة الإيجار'
+                    : 'العملاء المستأجرة',
+                CustomerFollowUpCategory::Unsuccessful => 'العملاء اللي لم يتم التأجير لهم',
+                CustomerFollowUpCategory::LegacyWithoutRequest => 'العملاء بدون طلب',
+                default => 'سجل تاريخي غير مصنف',
+            };
+        }
+
+        return match ($record->category) {
+            CustomerFollowUpCategory::Successful => 'تم البيع',
+            CustomerFollowUpCategory::Unsuccessful => 'لم يتم البيع',
+            CustomerFollowUpCategory::LegacyWithoutRequest => 'عميل بدون طلب',
+            default => 'سجل تاريخي غير مصنف',
+        };
+    }
+
+    public static function categoryDisplayColor(Model $record): string
+    {
+        if (static::isInRentalPeriod($record)) {
+            return 'warning';
+        }
+
+        return match ($record->category) {
+            CustomerFollowUpCategory::Successful => 'success',
+            CustomerFollowUpCategory::Unsuccessful => 'danger',
+            CustomerFollowUpCategory::LegacyWithoutRequest => 'info',
+            default => 'gray',
+        };
+    }
+
+    /** @return array<string, string> */
+    public static function categoryFilterOptions(): array
+    {
+        if (static::department() === Department::Rental) {
+            return [
+                'rented_completed' => 'العملاء المستأجرة',
+                'unsuccessful' => 'العملاء اللي لم يتم التأجير لهم',
+                'in_rental_period' => 'العملاء في فترة الإيجار',
+                'legacy_without_request' => 'العملاء بدون طلب',
+            ];
+        }
+
+        return [
+            CustomerFollowUpCategory::Successful->value => 'تم البيع',
+            CustomerFollowUpCategory::Unsuccessful->value => 'لم يتم البيع',
+            CustomerFollowUpCategory::LegacyWithoutRequest->value => 'عميل بدون طلب',
+        ];
+    }
+
+    public static function applyCategoryFilter(Builder $query, string $value): Builder
+    {
+        if (static::department() !== Department::Rental) {
+            return $query->where('category', $value);
+        }
+
+        if (in_array($value, ['in_rental_period', 'rented_completed'], true)) {
+            $activeDealIds = \App\Models\RentalDeal::query()
+                ->whereNotNull('deal_date')
+                ->whereNotNull('rental_term')
+                ->get(['id', 'deal_date', 'rental_term', 'rental_term_count'])
+                ->filter(fn (\App\Models\RentalDeal $deal): bool => ($end = static::rentalEndDate($deal)) !== null && $end->greaterThanOrEqualTo(today()))
+                ->pluck('id')
+                ->all();
+
+            $query->where('category', CustomerFollowUpCategory::Successful->value);
+
+            return $value === 'in_rental_period'
+                ? $query->whereIn('deal_id', $activeDealIds === [] ? [-1] : $activeDealIds)
+                : ($activeDealIds === [] ? $query : $query->where(fn (Builder $q): Builder => $q->whereNull('deal_id')->orWhereNotIn('deal_id', $activeDealIds)));
+        }
+
+        return $query->where('category', $value);
     }
 
     protected static function isHistoryOnlyRecord(Model $record): bool

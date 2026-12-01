@@ -167,7 +167,8 @@ abstract class CustomerResource extends Resource
                         'stageOptions' => RequestFormSchema::stageOptions(static::department()),
                     ])),
                 static::getCustomerActionsGroup(),
-            ]);
+            ])
+            ->paginated(static::department() !== Department::Rental);
     }
 
     public static function getCustomerActionsGroup(): ActionGroup

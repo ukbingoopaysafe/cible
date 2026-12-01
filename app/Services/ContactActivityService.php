@@ -61,7 +61,7 @@ class ContactActivityService
                 'notes' => filled($validated['notes'] ?? null) ? trim($validated['notes']) : null,
                 'next_action' => filled($validated['next_action'] ?? null) ? trim($validated['next_action']) : null,
             ]);
-            AuditEvent::query()->create([
+            $auditEvent = AuditEvent::query()->create([
                 'actor_user_id' => $actor->id,
                 'department' => $department->value,
                 'event_key' => 'contact.activity_recorded',
@@ -72,6 +72,7 @@ class ContactActivityService
                 'reason' => null,
                 'created_at' => now(),
             ]);
+            app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تسجيل تواصل على الطلب', $auditEvent);
 
             return $activity;
         });

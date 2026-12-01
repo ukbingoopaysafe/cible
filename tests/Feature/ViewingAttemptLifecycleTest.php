@@ -32,9 +32,11 @@ class ViewingAttemptLifecycleTest extends TestCase
         $this->assertSame(ViewingAppointmentStatus::PendingSchedule, $viewing->appointment_status);
         $this->assertNull($viewing->scheduled_at);
 
+        $cancelledViewing = $service->scheduleViewing($manager, Department::Rental, $request->id, []);
+        $service->cancelViewing($manager, Department::Rental, $cancelledViewing->id, 'تأجيل نهائي');
         try {
-            $service->recordViewingResult($manager, Department::Rental, $viewing->id, ['result' => 'awaiting_customer_reply']);
-            $this->fail('A pending appointment cannot receive a viewing result.');
+            $service->recordViewingResult($manager, Department::Rental, $cancelledViewing->id, ['result' => 'awaiting_customer_reply']);
+            $this->fail('A cancelled appointment cannot receive a viewing result.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('viewing_id', $exception->errors());
         }

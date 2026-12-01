@@ -246,14 +246,43 @@ class WorkflowNotificationService
         }
 
         $resumeToken = $previousResumeAt ? $this->dateKey($previousResumeAt) : 'manual';
+        $followUpSuffix = $request->next_follow_up_at
+            ? "، وموعد المتابعة التالي هو {$this->formatDateTime($request->next_follow_up_at)}."
+            : '، يرجى تحديد موعد المتابعة بعد التواصل مع العميل.';
         $this->notify(
             $owner,
             'request.pause.resumed:'.$request::class.':'.$request->getKey().':'.$resumeToken.':audit:'.$auditEvent->getKey(),
             'تم استئناف الطلب',
-            "تم استئناف {$this->requestCode($request)}، وموعد المتابعة التالي هو {$this->formatDateTime($request->next_follow_up_at)}.",
+            "تم استئناف {$this->requestCode($request)}{$followUpSuffix}",
             $request,
             $this->requestUrl($request),
             ['event' => 'request.pause.resumed', 'audit_event_id' => $auditEvent->getKey()],
+        );
+    }
+
+    /** @param array<string, mixed> $extraMetadata */
+    public function notifyRequestAction(Model $request, User $actor, string $actionLabel, AuditEvent $auditEvent, array $extraMetadata = []): void
+    {
+        $owner = $request->owner;
+        if (! $owner instanceof User || (int) $owner->id === (int) $actor->id) {
+            return;
+        }
+
+        $this->notify(
+            $owner,
+            'request.action:'.$request::class.':'.$request->getKey().':audit:'.$auditEvent->getKey(),
+            'إجراء جديد على الطلب',
+            "قام {$actor->name} بـ {$actionLabel} على {$this->requestCode($request)}.",
+            $request,
+            $this->requestUrl($request),
+            [
+                'event' => 'request.action',
+                'actor_user_id' => $actor->id,
+                'actor_name' => $actor->name,
+                'action_label' => $actionLabel,
+                'audit_event_id' => $auditEvent->getKey(),
+                ...$extraMetadata,
+            ],
         );
     }
 

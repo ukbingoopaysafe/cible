@@ -96,6 +96,11 @@ class RentalRequest extends Model
         return $this->hasMany(RentalRecommendation::class, 'request_id');
     }
 
+    public function fieldInspections(): HasMany
+    {
+        return $this->hasMany(RentalFieldInspection::class, 'request_id');
+    }
+
     public function viewings(): HasMany
     {
         return $this->hasMany(RentalViewing::class, 'request_id');

@@ -505,7 +505,7 @@ class RequestService
         return DB::transaction(function () use ($request, $attributes, $before, $after, $department, $actor): Model {
             $request->fill($attributes);
             $request->save();
-            AuditEvent::query()->create([
+            $auditEvent = AuditEvent::query()->create([
                 'actor_user_id' => $actor->id,
                 'department' => $department->value,
                 'event_key' => 'request.details_updated',
@@ -516,6 +516,7 @@ class RequestService
                 'reason' => null,
                 'created_at' => now(),
             ]);
+            app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تعديل بيانات الطلب', $auditEvent);
 
             return $request;
         });
@@ -834,7 +835,7 @@ class RequestService
         int $requestId,
         string $pauseReason,
         string $resumeAt,
-        string $resumeFollowUpAt,
+        ?string $resumeFollowUpAt = null,
         ?string $notes = null,
     ): Model
     {
@@ -847,7 +848,7 @@ class RequestService
         ], [
             'pause_reason' => ['required', 'string', 'max:10000'],
             'resume_at' => ['required', 'date', 'after:now'],
-            'resume_follow_up_at' => ['required', 'date', 'after:resume_at'],
+            'resume_follow_up_at' => ['nullable', 'date', 'after:resume_at'],
             'notes' => ['nullable', 'string', 'max:10000'],
         ])->validate();
         $classes = $this->classesFor($department);
@@ -1005,8 +1006,9 @@ class RequestService
             'notes' => $notes,
             'created_at' => now(),
         ]);
-        $this->recordAuditEvent($actor, $department, 'request.stage_changed', $request,
+        $auditEvent = $this->recordAuditEvent($actor, $department, 'request.stage_changed', $request,
             ['stage' => $from], ['stage' => $to], null);
+        app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تغيير مرحلة الطلب', $auditEvent, ['stage' => $to]);
     }
 
     private function recordStatusChange(Department $department, Model $request, RequestStatus $from, RequestStatus $to, User $actor, ?string $notes = null): AuditEvent

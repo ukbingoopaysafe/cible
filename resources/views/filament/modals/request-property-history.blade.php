@@ -41,6 +41,27 @@
         @empty
             <p class="text-gray-500">لا توجد ترشيحات مسجلة لهذا الطلب.</p>
         @endforelse
+
+        @php
+            $standaloneInspections = $record->fieldInspections()->with('linkedBroker')->whereNull('recommendation_id')->latest('inspected_at')->get();
+        @endphp
+        @if ($standaloneInspections->isNotEmpty())
+            <div class="mt-4 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+                <strong>فحوصات شقق بدون ترشيح مرتبط</strong>
+                @foreach ($standaloneInspections as $inspection)
+                    <p class="mt-1"><bdi dir="ltr" class="bidi-isolate">{{ app(\App\Support\DateTimePresenter::class)->formatDateTime($inspection->inspected_at) }}</bdi> — {{ $inspection->field_representative_name }} — {{ ['matches' => 'مطابقة للصور', 'partly_matches' => 'مطابقة جزئيًا', 'does_not_match' => 'غير مطابقة'][$inspection->photo_match] ?? $inspection->photo_match }}</p>
+                    @if ($inspection->contact_name || $inspection->contact_phone_e164)
+                        <p class="text-gray-600 dark:text-gray-300">
+                            جهة التواصل: {{ ['owner' => 'مالك الوحدة', 'broker' => 'وسيط'][$inspection->contact_role] ?? '' }}
+                            @if ($inspection->contact_name) — {{ $inspection->contact_name }} @endif
+                            @if ($inspection->contact_phone_e164) — <bdi dir="ltr" class="bidi-isolate">{{ $inspection->contact_phone_e164 }}</bdi> @endif
+                        </p>
+                    @endif
+                    @if ($inspection->linkedBroker)<p class="text-gray-600 dark:text-gray-300">وسيط الطلب المرتبط: {{ $inspection->linkedBroker->name }}</p>@endif
+                    @if ($inspection->notes)<p class="text-gray-600 dark:text-gray-300">ملاحظات الفحص: {{ $inspection->notes }}</p>@endif
+                @endforeach
+            </div>
+        @endif
     </section>
 
     <section>
@@ -81,6 +102,9 @@
                     <p class="mt-1">النتيجة: {{ $resultLabels[$viewing->result] ?? 'لم تُسجل بعد' }}</p>
                     @if ($viewing->customer_feedback)<p class="mt-1">رأي العميل: {{ $viewing->customer_feedback }}</p>@endif
                     @if ($viewing->rejection_reason)<p class="mt-1">{{ $viewing->result === 'unsuitable' ? 'سبب عدم المناسبة' : 'سبب الحاجة لشقة أخرى' }}: {{ $viewing->rejection_reason }}</p>@endif
+                @endif
+                @if ($viewing->appointment_status === \App\Enums\ViewingAppointmentStatus::Cancelled && $viewing->cancellation_reason)
+                    <p class="mt-1 text-danger-600 dark:text-danger-400">سبب الإلغاء: {{ $viewing->cancellation_reason }}</p>
                 @endif
                 @if ($viewing->rescheduled_from_id)
                     <p class="mt-1 text-gray-600 dark:text-gray-300">محاولة جديدة بدل المعاينة السابقة رقم {{ $viewing->rescheduled_from_id }}</p>

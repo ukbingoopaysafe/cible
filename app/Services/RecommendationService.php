@@ -51,7 +51,8 @@ class RecommendationService
                 'status' => 'proposed',
                 'created_by' => $actor->id,
             ]);
-            $this->audit($actor, $department, 'recommendation.created', $recommendation, ['request_id' => $request->id, 'status' => 'proposed']);
+            $auditEvent = $this->audit($actor, $department, 'recommendation.created', $recommendation, ['request_id' => $request->id, 'status' => 'proposed']);
+            app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'إضافة ترشيح وحدة', $auditEvent);
 
             return $recommendation;
         });
@@ -67,13 +68,14 @@ class RecommendationService
             $this->ensureOpen($recommendation->request);
             $before = $recommendation->status;
             $recommendation->update(['status' => $status]);
-            $this->audit($actor, $department, 'recommendation.status_changed', $recommendation, ['from' => $before, 'to' => $status]);
+            $auditEvent = $this->audit($actor, $department, 'recommendation.status_changed', $recommendation, ['from' => $before, 'to' => $status]);
+            app(WorkflowNotificationService::class)->notifyRequestAction($recommendation->request, $actor, 'تحديث حالة ترشيح', $auditEvent);
 
             return $recommendation;
         });
     }
 
-    public function recordInspection(User $actor, Department $department, int $recommendationId, array $data): Model
+    public function recordInspection(User $actor, Department $department, ?int $recommendationId, array $data, ?int $requestId = null): Model
     {
         $this->authorize($actor, $department);
 
@@ -110,16 +112,25 @@ class RecommendationService
         $normalizedPhone = app(CustomerPhoneNormalizer::class)->normalize($validated['phone'], $validated['phone_country']);
         $linkRequestBroker = (bool) ($validated['link_request_broker'] ?? false);
 
-        return DB::transaction(function () use ($actor, $department, $recommendationId, $validated, $contactName, $normalizedPhone, $linkRequestBroker): Model {
-            $recommendation = $this->recommendationClass($department)::query()
-                ->lockForUpdate()
-                ->findOrFail($recommendationId);
+        return DB::transaction(function () use ($actor, $department, $recommendationId, $requestId, $validated, $contactName, $normalizedPhone, $linkRequestBroker): Model {
+            $recommendation = null;
+            if ($recommendationId !== null) {
+                $recommendation = $this->recommendationClass($department)::query()
+                    ->lockForUpdate()
+                    ->findOrFail($recommendationId);
+                $requestId = (int) $recommendation->request_id;
+            }
+
+            if ($requestId === null) {
+                throw ValidationException::withMessages(['request_id' => 'تعذر تحديد الطلب المرتبط بالفحص.']);
+            }
+
             $request = $this->requestClass($department)::query()
                 ->lockForUpdate()
-                ->findOrFail($recommendation->request_id);
+                ->findOrFail($requestId);
             $this->ensureOpen($request);
 
-            if (! in_array($recommendation->status, ['shared', 'selected'], true)) {
+            if ($recommendation && ! in_array($recommendation->status, ['shared', 'selected'], true)) {
                 throw ValidationException::withMessages(['recommendation_id' => 'حدّث حالة الترشيح إلى أُرسلت للعميل أو اختارها العميل قبل تسجيل الفحص.']);
             }
 
@@ -141,7 +152,8 @@ class RecommendationService
             }
 
             $inspection = $this->inspectionClass($department)::query()->create([
-                'recommendation_id' => $recommendation->id,
+                'request_id' => $request->id,
+                'recommendation_id' => $recommendation?->id,
                 'recorded_by' => $actor->id,
                 'field_representative_name' => $validated['field_representative_name'],
                 'inspected_at' => $validated['inspected_at'],
@@ -154,11 +166,12 @@ class RecommendationService
                 'notes' => $validated['notes'] ?? null,
             ]);
 
-            $this->audit($actor, $department, 'field_inspection.recorded', $inspection, [
+            $auditEvent = $this->audit($actor, $department, 'field_inspection.recorded', $inspection, [
                 'contact_role' => $validated['contact_role'],
                 'broker_link_confirmed' => $linkRequestBroker,
                 'linked_broker_id' => $linkedBrokerId,
             ]);
+            app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تسجيل فحص الشقة', $auditEvent);
 
             return $inspection;
         });
@@ -289,7 +302,7 @@ class RecommendationService
         });
     }
 
-    public function cancelViewing(User $actor, Department $department, int $viewingId): Model
+    public function cancelViewing(User $actor, Department $department, int $viewingId, ?string $cancellationReason = null): Model
     {
         $this->authorize($actor, $department);
         $viewing = $this->viewingClass($department)::query()->findOrFail($viewingId);
@@ -298,13 +311,23 @@ class RecommendationService
             throw ValidationException::withMessages(['viewing_id' => 'لا يمكن إلغاء محاولة أُغلقت بالفعل.']);
         }
 
-        return DB::transaction(function () use ($actor, $department, $viewing): Model {
+        $validated = Validator::make([
+            'cancellation_reason' => $cancellationReason,
+        ], [
+            'cancellation_reason' => ['nullable', 'string', 'max:10000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($actor, $department, $viewing, $validated): Model {
             $viewing->appointment_status = ViewingAppointmentStatus::Cancelled;
             $viewing->result = null;
             $viewing->customer_feedback = null;
             $viewing->rejection_reason = null;
+            $viewing->cancellation_reason = filled($validated['cancellation_reason'] ?? null) ? trim((string) $validated['cancellation_reason']) : null;
             $viewing->save();
-            $auditEvent = $this->audit($actor, $department, 'viewing.cancelled', $viewing, ['appointment_status' => ViewingAppointmentStatus::Cancelled->value]);
+            $auditEvent = $this->audit($actor, $department, 'viewing.cancelled', $viewing, [
+                'appointment_status' => ViewingAppointmentStatus::Cancelled->value,
+                'has_cancellation_reason' => filled($viewing->cancellation_reason),
+            ]);
             app(WorkflowNotificationService::class)->notifyViewing($viewing->request, $viewing, 'cancelled', $auditEvent);
 
             return $viewing;
@@ -316,8 +339,8 @@ class RecommendationService
         $this->authorize($actor, $department);
         $viewing = $this->viewingClass($department)::query()->findOrFail($viewingId);
         $this->ensureOpen($viewing->request);
-        if ($viewing->appointment_status !== ViewingAppointmentStatus::Completed) {
-            throw ValidationException::withMessages(['viewing_id' => 'سجّل إتمام المعاينة قبل تسجيل نتيجتها.']);
+        if (in_array($viewing->appointment_status, [ViewingAppointmentStatus::Postponed, ViewingAppointmentStatus::Cancelled], true)) {
+            throw ValidationException::withMessages(['viewing_id' => 'لا يمكن تسجيل نتيجة لمعاينة مؤجلة أو ملغاة.']);
         }
         $rentalResultOptions = ['reserved', 'unsuitable', 'other_apartment_viewing', 'rented_same_unit', 'awaiting_customer_reply'];
         $resaleResultOptions = ['interested', 'not_interested', 'second_viewing', 'negotiating'];
@@ -352,6 +375,9 @@ class RecommendationService
 
         return DB::transaction(function () use ($actor, $department, $viewing, $validated): Model {
             $before = ['result' => $viewing->result];
+            if ($viewing->appointment_status !== ViewingAppointmentStatus::Completed) {
+                $validated['appointment_status'] = ViewingAppointmentStatus::Completed;
+            }
             $viewing->update($validated);
             $auditEvent = $this->audit($actor, $department, 'viewing.result_recorded', $viewing, [
                 'from' => $before['result'],

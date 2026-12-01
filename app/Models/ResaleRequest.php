@@ -99,6 +99,11 @@ class ResaleRequest extends Model
         return $this->hasMany(ResaleRecommendation::class, 'request_id');
     }
 
+    public function fieldInspections(): HasMany
+    {
+        return $this->hasMany(ResaleFieldInspection::class, 'request_id');
+    }
+
     public function viewings(): HasMany
     {
         return $this->hasMany(ResaleViewing::class, 'request_id');
