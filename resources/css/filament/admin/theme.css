@@ -223,6 +223,10 @@ input[type="tel"] {
     height: 0 !important;
 }
 
+.fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-nav::-webkit-scrollbar-thumb {
+    background: transparent !important;
+}
+
 /* ========================================================
    GLOBAL CANVAS & BACKGROUND STYLING (Refined Lightweight Canvas)
    ======================================================== */
@@ -521,10 +525,13 @@ body,
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-nav {
-        padding-inline: 0 !important;
+        padding: 0.75rem 0 2.5rem !important;
         scrollbar-gutter: auto !important;
         overflow-x: hidden !important;
         width: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-nav-groups {
@@ -532,24 +539,35 @@ body,
         margin-inline: 0 !important;
         padding: 0 !important;
         width: 100% !important;
+        max-width: none !important;
+        gap: 0 !important;
         display: flex !important;
         flex-direction: column !important;
         align-items: center !important;
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group {
-        padding: 0 !important;
-        margin: 0 !important;
-        width: 100% !important;
+        padding: 0.5rem 0 0 0 !important;
+        margin: 0.5rem 0 0 0 !important;
+        width: calc(100% - 1.5rem) !important;
+        gap: 0 !important;
         display: flex !important;
         flex-direction: column !important;
         align-items: center !important;
     }
 
-    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-items {
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group:first-child {
+        border-top: none !important;
+        padding-top: 0 !important;
+        margin-top: 0 !important;
+    }
+
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-items,
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-sub-group-items {
         padding: 0 !important;
         margin: 0 !important;
         width: 100% !important;
+        gap: 0.35rem !important;
         display: flex !important;
         flex-direction: column !important;
         align-items: center !important;
@@ -557,23 +575,29 @@ body,
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item {
         display: flex !important;
+        flex-direction: column !important;
         justify-content: center !important;
         align-items: center !important;
-        margin: 0 0 0.35rem 0 !important;
+        margin: 0 !important;
         padding: 0 !important;
+        gap: 0.35rem !important;
         width: 100% !important;
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item > a,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item > button,
-    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-btn {
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-btn,
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-dropdown-trigger-btn {
+        position: relative !important;
         justify-content: center !important;
         align-items: center !important;
         padding: 0 !important;
+        gap: 0 !important;
         height: 2.5rem !important;
         width: 2.5rem !important;
         min-width: 2.5rem !important;
         max-width: 2.5rem !important;
+        flex: 0 0 2.5rem !important;
         margin: 0 auto !important;
         border-radius: 0.625rem !important;
         display: flex !important;
@@ -582,7 +606,7 @@ body,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item svg,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item .fi-icon,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-icon {
-        margin: 0 auto !important;
+        margin: 0 !important;
         display: block !important;
         flex-shrink: 0 !important;
         width: 1.35rem !important;
@@ -590,6 +614,7 @@ body,
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-label,
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-badge-ctn,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-label,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-btn,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-collapse-btn {
