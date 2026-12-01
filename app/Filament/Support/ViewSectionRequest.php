@@ -17,7 +17,7 @@ abstract class ViewSectionRequest extends ViewRecord
         $resource = static::getResource();
         $dept = $resource::department();
         $code = RecordCode::request($dept, $this->getRecord()?->id);
-        $prefix = $dept === Department::Rental ? 'طلب إيجار' : 'طلب إعادة بيع';
+        $prefix = $dept === Department::Rental ? 'طلب إيجار' : 'طلب بيع';
 
         return "{$prefix} {$code}";
     }

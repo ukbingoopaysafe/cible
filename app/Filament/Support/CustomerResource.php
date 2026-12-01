@@ -224,7 +224,7 @@ abstract class CustomerResource extends Resource
                     })
                     ->successNotificationTitle(fn (): string => auth()->user()?->is_company_manager ? 'تم حفظ التعديلات' : 'تم إرسال طلب التعديل للمدير'),
                 Action::make('createCustomerRequest')
-                    ->label(static::department() === Department::Rental ? 'إنشاء طلب إيجار' : 'إنشاء طلب إعادة بيع')
+                    ->label(static::department() === Department::Rental ? 'إنشاء طلب إيجار' : 'إنشاء طلب بيع')
                     ->icon('heroicon-o-plus-circle')
                     ->visible(fn (Model $record): bool => ! $record->trashed())
                     ->url(fn (Model $record): string => (static::department() === Department::Rental ? RentalRequestResource::class : ResaleRequestResource::class)::getUrl('create', ['customer_id' => $record->getKey()])),

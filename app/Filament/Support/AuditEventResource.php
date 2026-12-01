@@ -81,7 +81,7 @@ abstract class AuditEventResource extends Resource
                     'broker.updated' => 'تعديل وسيط',
                     'broker.deleted' => 'حذف وسيط',
                     'rental_area.created' => 'إضافة منطقة إيجار',
-                    'resale_area.created' => 'إضافة منطقة إعادة بيع',
+                    'resale_area.created' => 'إضافة منطقة بيع',
                     'close_reason.created' => 'إضافة تصنيف إغلاق',
                     'close_reason.activation_changed' => 'تغيير إتاحة تصنيف الإغلاق',
                     'close_reason.renamed' => 'تعديل تصنيف إغلاق',
@@ -136,7 +136,7 @@ abstract class AuditEventResource extends Resource
             'broker.updated' => 'تعديل وسيط',
             'broker.deleted' => 'حذف وسيط',
             'rental_area.created' => 'إضافة منطقة إيجار',
-            'resale_area.created' => 'إضافة منطقة إعادة بيع',
+            'resale_area.created' => 'إضافة منطقة بيع',
             'close_reason.created' => 'إضافة تصنيف إغلاق',
             'close_reason.activation_changed' => 'تغيير إتاحة تصنيف الإغلاق',
             'close_reason.renamed' => 'تعديل تصنيف إغلاق',
@@ -399,13 +399,15 @@ abstract class AuditEventResource extends Resource
         }
         if ($key === 'department') {
             return match ($value) {
-                'rental' => 'الإيجار', 'resale' => 'إعادة البيع', default => (string) $value
+                'rental' => 'الإيجار', 'resale' => 'البيع', default => (string) $value
             };
         }
         if ($key === 'result') {
             return match ($value) {
-                'interested' => 'مهتم', 'not_interested' => 'غير مهتم',
-                'second_viewing' => 'معاينة أخرى', 'negotiating' => 'تفاوض',
+                'interested' => 'يفكر ويدرس المكان والخدمات',
+                'not_interested' => 'محتاج شقة أخرى',
+                'second_viewing' => 'معاينة مرة أخرى',
+                'negotiating' => 'التفاوض في السعر',
                 'cancelled' => 'أُلغيت', default => (string) $value,
             };
         }

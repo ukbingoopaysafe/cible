@@ -18,6 +18,9 @@
                 <tbody class="divide-y divide-gray-100 dark:divide-white/5">
                     @foreach ($requests as $request)
                         @php
+                            $requestResource = $department === \App\Enums\Department::Rental
+                                ? \App\Filament\Resources\RentalRequests\RentalRequestResource::class
+                                : \App\Filament\Resources\ResaleRequests\ResaleRequestResource::class;
                             $statusValue = $request->status?->value ?? (string) $request->status;
                             $statusLabel = match ($statusValue) {
                                 'active' => 'نشط',
@@ -25,21 +28,25 @@
                                 'closed' => 'مغلق',
                                 default => '—',
                             };
+                            $statusColor = $requestResource::getStatusColor($request->status);
                             $stageValue = $request->stage?->value ?? (string) $request->stage;
-                            $stageLabel = match ($stageValue) {
-                                'unit_search' => 'بحث عن وحدات',
-                                'recommendation' => 'ترشيح',
-                                'viewing' => 'معاينة',
-                                'negotiation' => 'تفاوض',
-                                default => '—',
-                            };
+                            $stageLabel = \App\Filament\Support\RequestFormSchema::stageOptions($department)[$stageValue] ?? '—';
+                            $stageColor = $requestResource::getStageColor($request->stage);
                         @endphp
                         <tr>
-                            <td class="whitespace-nowrap px-3 py-3 font-semibold">{{ \App\Support\RecordCode::request($department, $request->id) }}</td>
+                            <td class="whitespace-nowrap px-3 py-3 font-semibold">
+                                <a class="font-semibold text-primary-600 hover:underline" href="{{ $requestResource::getUrl('view', ['record' => $request]) }}">
+                                    <span dir="ltr">{{ \App\Support\RecordCode::request($department, $request->id) }}</span>
+                                </a>
+                            </td>
                             <td class="whitespace-nowrap px-3 py-3">{{ $request->customer?->name ?? 'بدون عميل مسجل' }}</td>
                             <td class="whitespace-nowrap px-3 py-3">{{ $request->area?->name ?? '—' }}</td>
-                            <td class="whitespace-nowrap px-3 py-3">{{ $stageLabel }}</td>
-                            <td class="whitespace-nowrap px-3 py-3">{{ $statusLabel }}</td>
+                            <td class="whitespace-nowrap px-3 py-3">
+                                <span class="fi-badge fi-size-sm fi-color-{{ $stageColor }}">{{ $stageLabel }}</span>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-3">
+                                <span class="fi-badge fi-size-sm fi-color-{{ $statusColor }}">{{ $statusLabel }}</span>
+                            </td>
                             <td class="whitespace-nowrap px-3 py-3">
                                 @if ($request->next_follow_up_at)
                                     <bdi dir="ltr" class="bidi-isolate">{{ app(\App\Support\DateTimePresenter::class)->formatDateTime($request->next_follow_up_at) }}</bdi>

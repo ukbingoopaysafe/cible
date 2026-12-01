@@ -346,7 +346,7 @@ class RecommendationService
                 throw ValidationException::withMessages(['viewing_id' => 'اربط المعاينة بوحدة مرشحة تخص هذا الطلب قبل تسجيل «حجز» أو «تم التأجير».']);
             }
         }
-        if ($department === Department::Rental && $validated['result'] !== 'unsuitable') {
+        if ($validated['result'] !== $reasonRequiredResult) {
             $validated['rejection_reason'] = null;
         }
 

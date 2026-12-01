@@ -99,8 +99,8 @@ class RentalRequestExporter extends Exporter
             ExportColumn::make('budget_currency')->label('العملة'),
             static::textColumn('other_requirements', 'متطلبات أخرى'),
             static::textColumn('notes', 'ملاحظات'),
-            static::textColumn('outcome_reason_other', 'تصنيف سبب الإغلاق'),
-            static::textColumn('outcome_notes', 'سبب الإغلاق المكتوب'),
+            static::textColumn('closeReason.name', 'تصنيف الإغلاق'),
+            static::textColumn('outcome_notes', 'ملاحظات الإغلاق'),
             static::timestampColumn('closed_at', 'تاريخ الإغلاق'),
             static::timestampColumn('created_at', 'تاريخ إنشاء الطلب'),
         ];
@@ -113,7 +113,7 @@ class RentalRequestExporter extends Exporter
 
     public static function modifyQuery(Builder $query): Builder
     {
-        return $query->with(['customer.phoneNumbers', 'broker.phoneNumbers']);
+        return $query->with(['customer.phoneNumbers', 'broker.phoneNumbers', 'closeReason']);
     }
 
     public static function getCompletedNotificationBody(Export $export): string

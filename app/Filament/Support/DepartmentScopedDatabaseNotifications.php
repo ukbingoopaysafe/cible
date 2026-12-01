@@ -33,7 +33,17 @@ class DepartmentScopedDatabaseNotifications extends DatabaseNotifications
             $query->where('type', '!=', WorkflowEventNotification::class);
 
             if ($departments !== []) {
-                $query->orWhereIn('data->workflow->department', $departments);
+                $query->orWhere(function (Builder $scoped) use ($departments): void {
+                    $scoped->whereIn('data->workflow->department', $departments)
+                        ->where(function (Builder $eventQuery): void {
+                            $eventQuery->whereNull('data->workflow->event')
+                                ->orWhereNotIn('data->workflow->event', [
+                                    'request.follow_up.overdue',
+                                    'request.reassignment.requested',
+                                    'contact_change.requested',
+                                ]);
+                        });
+                });
             }
         });
     }

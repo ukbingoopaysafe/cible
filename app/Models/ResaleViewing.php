@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\ViewingAppointmentStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ResaleViewing extends Model
 {

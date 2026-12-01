@@ -200,9 +200,9 @@ class ContactChangeRequestResource extends Resource
                     ->label('نوع السجل')
                     ->options([
                         'rental_customer' => 'عميل إيجار',
-                        'resale_customer' => 'عميل إعادة بيع',
+                        'resale_customer' => 'عميل بيع',
                         'rental_broker' => 'وسيط إيجار',
-                        'resale_broker' => 'وسيط إعادة بيع',
+                        'resale_broker' => 'وسيط بيع',
                     ]),
             ])
             ->recordActions([
@@ -321,9 +321,9 @@ class ContactChangeRequestResource extends Resource
     {
         return match ($type) {
             'rental_customer' => 'عميل إيجار',
-            'resale_customer' => 'عميل إعادة بيع',
+            'resale_customer' => 'عميل بيع',
             'rental_broker' => 'وسيط إيجار',
-            'resale_broker' => 'وسيط إعادة بيع',
+            'resale_broker' => 'وسيط بيع',
             default => 'سجل غير معروف',
         };
     }

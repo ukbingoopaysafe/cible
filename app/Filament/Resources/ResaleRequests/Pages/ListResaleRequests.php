@@ -14,7 +14,7 @@ class ListResaleRequests extends ListRecords
     {
         return [
             CreateAction::make()
-                ->label('إضافة طلب إعادة بيع'),
+                ->label('إضافة طلب بيع'),
         ];
     }
 }

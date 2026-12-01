@@ -11,10 +11,10 @@ use Filament\Resources\Pages\PageRegistration;
 class ResaleCustomerResource extends CustomerResource
 {
     protected static ?string $model = ResaleCustomer::class;
-    protected static ?string $modelLabel = 'عميل إعادة بيع';
-    protected static ?string $pluralModelLabel = 'عملاء إعادة البيع';
+    protected static ?string $modelLabel = 'عميل بيع';
+    protected static ?string $pluralModelLabel = 'عملاء البيع';
     protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-users';
-    protected static string | \UnitEnum | null $navigationGroup = 'إعادة البيع';
+    protected static string | \UnitEnum | null $navigationGroup = 'البيع';
     protected static ?int $navigationSort = 5;
 
     public static function department(): Department

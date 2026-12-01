@@ -26,6 +26,8 @@ use Carbon\Carbon;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class WorkflowNotificationService
 {
@@ -35,7 +37,8 @@ class WorkflowNotificationService
         $now = now();
         $candidates = [];
         $scanLimit = max(1, $limit) + 1;
-        $companyManagerIds = User::query()->where('is_company_manager', true)->pluck('id')->map(fn ($id): int => (int) $id)->all();
+        $companyManagers = User::query()->where('is_company_manager', true)->get()->keyBy('id');
+        $companyManagerIds = $companyManagers->keys()->map(fn ($id): int => (int) $id)->all();
 
         foreach ([
             [RentalRequest::class, Department::Rental],
@@ -59,12 +62,23 @@ class WorkflowNotificationService
             ? max(0, (int) $candidates[0]['due_at']->diffInMinutes($now, false))
             : 0;
 
+        $processed = 0;
         foreach (array_slice($candidates, 0, max(1, $limit)) as $event) {
-            $this->processEvent($event, $now, $companyManagerIds);
+            try {
+                $this->processEvent($event, $now, $companyManagerIds, $companyManagers);
+                $processed++;
+            } catch (Throwable $exception) {
+                Log::error('Failed to process workflow notification event.', [
+                    'type' => $event['type'] ?? null,
+                    'class' => $event['class'] ?? null,
+                    'source_id' => $event['source_id'] ?? null,
+                    'exception' => $exception,
+                ]);
+            }
         }
 
         return [
-            'processed' => min($pending, max(1, $limit)),
+            'processed' => $processed,
             'pending' => $pending,
             'oldest_due_minutes' => $oldestDueMinutes,
         ];
@@ -387,14 +401,14 @@ class WorkflowNotificationService
             ->orderBy('resume_at')
             ->orderBy('id')
             ->cursor()
-            ->each(function (Model $request) use (&$events, &$reminders, $requestClass, $department, $limit): bool {
+            ->each(function (Model $request) use (&$events, &$reminders, $requestClass, $department, $now, $limit): bool {
                 if ($request->owner_user_id && ! $this->hasNotification($this->pauseReminderKey($request), (int) $request->owner_user_id)) {
                     $events[] = [
                         'type' => 'pause_reminder',
                         'class' => $requestClass,
                         'department' => $department,
                         'source_id' => (int) $request->getKey(),
-                        'due_at' => $request->resume_at->copy()->subDays(7)->max(now()),
+                        'due_at' => $request->resume_at->copy()->subDays(7)->max($now),
                     ];
                     $reminders++;
                 }
@@ -452,10 +466,11 @@ class WorkflowNotificationService
         return false;
     }
 
-    private function processEvent(array $event, Carbon $now, array $managerIds): void
+    /** @param \Illuminate\Support\Collection<int, User> $companyManagers */
+    private function processEvent(array $event, Carbon $now, array $managerIds, \Illuminate\Support\Collection $companyManagers): void
     {
         match ($event['type']) {
-            'request_follow_up' => $this->processRequestFollowUp($event, $now, $managerIds),
+            'request_follow_up' => $this->processRequestFollowUp($event, $now, $managerIds, $companyManagers),
             'pause_reminder' => $this->processPauseReminder($event, $now),
             'request_resume' => $this->processAutomaticResume($event, $now),
             'customer_follow_up' => $this->processCustomerFollowUp($event),
@@ -463,9 +478,10 @@ class WorkflowNotificationService
         };
     }
 
-    private function processRequestFollowUp(array $event, Carbon $now, array $managerIds): void
+    /** @param \Illuminate\Support\Collection<int, User> $companyManagers */
+    private function processRequestFollowUp(array $event, Carbon $now, array $managerIds, \Illuminate\Support\Collection $companyManagers): void
     {
-        DB::transaction(function () use ($event, $now, $managerIds): void {
+        DB::transaction(function () use ($event, $now, $managerIds, $companyManagers): void {
             $request = $event['class']::query()->lockForUpdate()->find($event['source_id']);
             if (! $request || $request->status !== RequestStatus::Active || ! $request->next_follow_up_at || $request->next_follow_up_at->gt($now)) {
                 return;
@@ -486,7 +502,7 @@ class WorkflowNotificationService
 
                 if ($now->gte($dueAt->copy()->addHours(24))) {
                     foreach ($managerIds as $managerId) {
-                        $manager = User::query()->find($managerId);
+                        $manager = $companyManagers->get($managerId) ?? User::query()->find($managerId);
                         if (! $manager) {
                             continue;
                         }
@@ -616,6 +632,7 @@ class WorkflowNotificationService
             ? $source
             : (method_exists($source, 'request') ? $source->loadMissing('request')->request : null);
         $department = match (true) {
+            $source instanceof ContactChangeRequest => $source->department,
             $source instanceof RentalRequest,
             $source instanceof RentalCustomerFollowUp,
             $source instanceof RentalViewing => Department::Rental,
@@ -730,9 +747,9 @@ class WorkflowNotificationService
             ]
             : [
                 'interested' => 'يفكر ويدرس المكان والخدمات',
-                'not_interested' => 'غير مهتم',
-                'second_viewing' => 'معاينة مرة أخرى',
                 'negotiating' => 'التفاوض في السعر',
+                'second_viewing' => 'معاينة مرة أخرى',
+                'not_interested' => 'محتاج شقة أخرى',
             ];
 
         return $labels[$viewing->result] ?? 'تم تحديثها';

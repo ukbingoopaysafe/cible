@@ -20,7 +20,7 @@ class ResaleCustomerFollowUpResource extends CustomerFollowUpResource
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-heart';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'إعادة البيع';
+    protected static string|\UnitEnum|null $navigationGroup = 'البيع';
 
     protected static ?int $navigationSort = 15;
 

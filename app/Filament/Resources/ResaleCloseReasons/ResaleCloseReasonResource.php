@@ -11,10 +11,10 @@ use Filament\Resources\Pages\PageRegistration;
 class ResaleCloseReasonResource extends CloseReasonResource
 {
     protected static ?string $model = ResaleRequestCloseReason::class;
-    protected static ?string $modelLabel = 'تصنيف إغلاق إعادة البيع';
-    protected static ?string $pluralModelLabel = 'تصنيفات إغلاق إعادة البيع';
+    protected static ?string $modelLabel = 'تصنيف إغلاق البيع';
+    protected static ?string $pluralModelLabel = 'تصنيفات إغلاق البيع';
     protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-archive-box';
-    protected static string | \UnitEnum | null $navigationGroup = 'إعادة البيع';
+    protected static string | \UnitEnum | null $navigationGroup = 'البيع';
     protected static ?int $navigationSort = 36;
 
     public static function department(): Department

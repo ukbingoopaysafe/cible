@@ -88,7 +88,7 @@ class AreaResource extends Resource
                 ->counts('rentalRequests')
                 ->sortable(),
             TextColumn::make('resale_requests_count')
-                ->label('طلبات إعادة البيع')
+                ->label('طلبات البيع')
                 ->counts('resaleRequests')
                 ->sortable(),
             TextColumn::make('deleted_at')

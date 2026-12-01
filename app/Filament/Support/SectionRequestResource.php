@@ -130,7 +130,7 @@ abstract class SectionRequestResource extends Resource
         }
 
         $code = RecordCode::request(static::department(), $record->id);
-        $prefix = static::department() === Department::Rental ? 'طلب إيجار' : 'طلب إعادة بيع';
+        $prefix = static::department() === Department::Rental ? 'طلب إيجار' : 'طلب بيع';
 
         return "{$prefix} {$code}";
     }
@@ -774,14 +774,14 @@ abstract class SectionRequestResource extends Resource
                         'awaiting_customer_reply' => 'انتظار الرد',
                     ]
                     : [
-                        'interested' => 'مهتم',
-                        'not_interested' => 'غير مهتم',
-                        'second_viewing' => 'يرغب بمعاينة أخرى',
-                        'negotiating' => 'بدأ التفاوض',
+                        'interested' => 'يفكر ويدرس المكان والخدمات',
+                        'negotiating' => 'التفاوض في السعر',
+                        'second_viewing' => 'معاينة مرة أخرى',
+                        'not_interested' => 'محتاج شقة أخرى',
                     ])->live()->required(),
                 Textarea::make('customer_feedback')->label('رأي العميل')->rows(3)->maxLength(10000),
                 Textarea::make('rejection_reason')
-                    ->label(static::department() === Department::Rental ? 'سبب عدم المناسبة' : 'سبب عدم الاهتمام')
+                    ->label(static::department() === Department::Rental ? 'سبب عدم المناسبة' : 'سبب الحاجة لشقة أخرى')
                     ->visible(fn (Get $get): bool => static::department() !== Department::Rental || $get('result') === 'unsuitable')
                     ->required(fn (Get $get): bool => $get('result') === (static::department() === Department::Rental ? 'unsuitable' : 'not_interested'))
                     ->rows(2)

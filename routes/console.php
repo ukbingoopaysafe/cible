@@ -47,7 +47,7 @@ Schedule::command('backup:monitor')
 Schedule::command('workflow:process-notifications')
     ->everyMinute()
     ->timezone(config('app.timezone', 'Africa/Cairo'))
-    ->withoutOverlapping()
+    ->withoutOverlapping(5)
     ->onOneServer()
     ->appendOutputTo(storage_path('logs/workflow-notifications.log'))
     ->onFailure(static fn () => Log::critical('The scheduled workflow notification processor failed.'));

@@ -71,16 +71,16 @@
                             'negotiating' => 'بدأ التفاوض',
                         ]
                         : [
-                            'interested' => 'مهتم',
-                            'not_interested' => 'غير مهتم',
-                            'second_viewing' => 'يرغب بمعاينة أخرى',
-                            'negotiating' => 'بدأ التفاوض',
+                            'interested' => 'يفكر ويدرس المكان والخدمات',
+                            'negotiating' => 'التفاوض في السعر',
+                            'second_viewing' => 'معاينة مرة أخرى',
+                            'not_interested' => 'محتاج شقة أخرى',
                         ];
                 @endphp
                 @if ($viewing->appointment_status === \App\Enums\ViewingAppointmentStatus::Completed)
                     <p class="mt-1">النتيجة: {{ $resultLabels[$viewing->result] ?? 'لم تُسجل بعد' }}</p>
                     @if ($viewing->customer_feedback)<p class="mt-1">رأي العميل: {{ $viewing->customer_feedback }}</p>@endif
-                    @if ($viewing->rejection_reason)<p class="mt-1">{{ $viewing->result === 'unsuitable' ? 'سبب عدم المناسبة' : 'سبب عدم الاهتمام' }}: {{ $viewing->rejection_reason }}</p>@endif
+                    @if ($viewing->rejection_reason)<p class="mt-1">{{ $viewing->result === 'unsuitable' ? 'سبب عدم المناسبة' : 'سبب الحاجة لشقة أخرى' }}: {{ $viewing->rejection_reason }}</p>@endif
                 @endif
                 @if ($viewing->rescheduled_from_id)
                     <p class="mt-1 text-gray-600 dark:text-gray-300">محاولة جديدة بدل المعاينة السابقة رقم {{ $viewing->rescheduled_from_id }}</p>

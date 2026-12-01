@@ -11,10 +11,10 @@ use Filament\Resources\Pages\PageRegistration;
 class ResaleLeadSourceResource extends LeadSourceResource
 {
     protected static ?string $model = ResaleLeadSource::class;
-    protected static ?string $modelLabel = 'مصدر وصول لإعادة البيع';
-    protected static ?string $pluralModelLabel = 'مصادر الوصول — إعادة البيع';
+    protected static ?string $modelLabel = 'مصدر وصول للبيع';
+    protected static ?string $pluralModelLabel = 'مصادر الوصول — البيع';
     protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-megaphone';
-    protected static string | \UnitEnum | null $navigationGroup = 'إعادة البيع';
+    protected static string | \UnitEnum | null $navigationGroup = 'البيع';
     protected static ?int $navigationSort = 30;
 
     public static function department(): Department
