@@ -3,7 +3,12 @@
 namespace App\Services;
 
 use App\Enums\Department;
+use App\Enums\RequestStatus;
 use App\Models\AuditEvent;
+use App\Models\RentalCustomerFollowUp;
+use App\Models\RentalRequest;
+use App\Models\ResaleCustomerFollowUp;
+use App\Models\ResaleRequest;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -89,6 +94,20 @@ class StaffManagementService
         $departments = $isManager
             ? []
             : $this->validateDepartments($actor, $data['departments'] ?? [], allowEmpty: true);
+        $beforeIsManager = (bool) $user->is_company_manager;
+        $beforeDepartments = $beforeIsManager
+            ? array_map(static fn (Department $department): string => $department->value, Department::cases())
+            : $user->departmentMemberships
+                ->map(static fn ($membership): string => $membership->department instanceof Department
+                    ? $membership->department->value
+                    : (string) $membership->department)
+                ->all();
+        $beforeAccess = array_map(Department::from(...), $beforeDepartments);
+        $afterAccess = $isManager ? Department::cases() : $departments;
+        $departmentsLosingAccess = array_values(array_filter(
+            $beforeAccess,
+            static fn (Department $department): bool => ! in_array($department, $afterAccess, true),
+        ));
 
         $validated = Validator::make($data, [
             'name' => ['required', 'string', 'max:255'],
@@ -101,15 +120,15 @@ class StaffManagementService
 
         $beforeName = $user->name;
         $beforeEmail = $user->email;
-        $beforeIsManager = (bool) $user->is_company_manager;
-        $beforeDepartments = $user->departmentMemberships->pluck('department')->all();
         $beforeCanAddRentalAreas = $user->can_add_rental_areas;
         $passwordChanged = filled($validated['password'] ?? null);
 
         return DB::transaction(function () use (
-            $actor, $user, $validated, $departments, $managed, $isManager,
+            $actor, $user, $validated, $departments, $managed, $isManager, $departmentsLosingAccess,
             $beforeName, $beforeEmail, $beforeIsManager, $beforeDepartments, $beforeCanAddRentalAreas, $passwordChanged
         ): User {
+            $this->assertNoAssignedWorkWillBeOrphaned($user, $departmentsLosingAccess);
+
             $user->name = trim($validated['name']);
             $user->email = mb_strtolower(trim($validated['email']));
             $user->is_company_manager = $isManager;
@@ -154,10 +173,11 @@ class StaffManagementService
 
                 foreach ($managed as $department) {
                     $hasBefore = in_array($department->value, $beforeDepartments, true);
-                    $hasAfter = $user->departmentMemberships()->where('department', $department->value)->exists();
+                    $hasAfter = $isManager || $user->departmentMemberships()->where('department', $department->value)->exists();
                     $before = [
                         'name' => $beforeName,
                         'department_access' => $hasBefore,
+                        'is_company_manager' => $beforeIsManager,
                         'email_changed' => false,
                         'password_changed' => false,
                         'can_add_rental_areas' => $beforeCanAddRentalAreas,
@@ -165,6 +185,7 @@ class StaffManagementService
                     $after = [
                         'name' => $user->name,
                         'department_access' => $hasAfter,
+                        'is_company_manager' => false,
                         'email_changed' => $beforeEmail !== $user->email,
                         'password_changed' => $passwordChanged,
                         'can_add_rental_areas' => $user->can_add_rental_areas,
@@ -244,6 +265,31 @@ class StaffManagementService
             fn ($membership): bool => in_array($membership->department, $managed, true),
         )) {
             throw new AuthorizationException;
+        }
+    }
+
+    /** @param list<Department> $departments */
+    private function assertNoAssignedWorkWillBeOrphaned(User $user, array $departments): void
+    {
+        foreach ($departments as $department) {
+            [$requestClass, $followUpClass] = $department === Department::Rental
+                ? [RentalRequest::class, RentalCustomerFollowUp::class]
+                : [ResaleRequest::class, ResaleCustomerFollowUp::class];
+
+            $hasOpenRequest = $requestClass::query()
+                ->where('owner_user_id', $user->getKey())
+                ->where('status', '!=', RequestStatus::Closed->value)
+                ->exists();
+            $hasCustomerFollowUp = $followUpClass::query()
+                ->where('owner_user_id', $user->getKey())
+                ->whereNotNull('category')
+                ->exists();
+
+            if ($hasOpenRequest || $hasCustomerFollowUp) {
+                throw ValidationException::withMessages([
+                    'departments' => 'لا يمكن إزالة صلاحية قسم قبل إعادة تعيين الطلبات غير المغلقة ومتابعات العملاء المسندة للموظف.',
+                ]);
+            }
         }
     }
 }

@@ -4,7 +4,11 @@ namespace Tests\Feature;
 
 use App\Enums\Department;
 use App\Filament\Resources\Staff\Pages\ListStaff;
+use App\Models\RentalArea;
 use App\Models\User;
+use App\Services\CustomerFollowUpService;
+use App\Services\CustomerService;
+use App\Services\RequestService;
 use App\Services\StaffManagementService;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -131,5 +135,79 @@ class StaffManagementTest extends TestCase
 
         $this->assertFalse($employee->fresh()->can_add_rental_areas);
         $this->assertFalse($employee->fresh()->canManageAreas());
+    }
+
+    public function test_manager_cannot_remove_department_access_while_employee_owns_an_open_request(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $staff = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'موظف القسمين',
+            'email' => 'both.departments@example.test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value, Department::Resale->value],
+        ]);
+        $customer = app(CustomerService::class)->create($staff, Department::Rental, [
+            'name' => 'عميل الطلب المفتوح',
+            'phone' => '01012345677',
+            'phone_country' => 'EG',
+        ]);
+        $request = app(RequestService::class)->create($staff, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        try {
+            app(StaffManagementService::class)->updateEmployee($manager, $staff->id, [
+                'name' => $staff->name,
+                'email' => $staff->email,
+                'departments' => [Department::Resale->value],
+            ]);
+
+            $this->fail('Department access must remain until the employee’s open request is reassigned.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('departments', $exception->errors());
+        }
+
+        $this->assertTrue($staff->fresh()->canWorkInDepartment(Department::Rental));
+        $this->assertDatabaseHas('rental_requests', [
+            'id' => $request->id,
+            'owner_user_id' => $staff->id,
+        ]);
+    }
+
+    public function test_manager_cannot_remove_department_access_while_employee_owns_a_customer_follow_up_case(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $staff = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'موظف المتابعة',
+            'email' => 'follow-up.owner@example.test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value, Department::Resale->value],
+        ]);
+        $customer = app(CustomerService::class)->create($staff, Department::Rental, [
+            'name' => 'عميل متابعة',
+            'phone' => '01012345678',
+            'phone_country' => 'EG',
+        ]);
+        app(CustomerFollowUpService::class)->startForCustomer($staff, Department::Rental, $customer->id);
+
+        try {
+            app(StaffManagementService::class)->updateEmployee($manager, $staff->id, [
+                'name' => $staff->name,
+                'email' => $staff->email,
+                'departments' => [Department::Resale->value],
+            ]);
+
+            $this->fail('Department access must remain until the customer follow-up case is reassigned.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('departments', $exception->errors());
+        }
+
+        $this->assertTrue($staff->fresh()->canWorkInDepartment(Department::Rental));
+        $this->assertDatabaseHas('rental_aftercare', [
+            'customer_id' => $customer->id,
+            'owner_user_id' => $staff->id,
+        ]);
     }
 }

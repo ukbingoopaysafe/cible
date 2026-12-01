@@ -39,5 +39,33 @@ class StaffAuditRedactionTest extends TestCase
         $this->assertStringNotContainsString('new-password-long-enough', $serialized);
         $this->assertTrue($update->after_values['email_changed']);
         $this->assertTrue($update->after_values['password_changed']);
+        $this->assertTrue($update->before_values['department_access']);
+        $this->assertTrue($update->after_values['department_access']);
+    }
+
+    public function test_demoting_a_company_manager_is_recorded_even_when_department_access_stays_the_same(): void
+    {
+        $actor = User::factory()->create(['is_company_manager' => true]);
+        $manager = app(StaffManagementService::class)->createEmployee($actor, [
+            'name' => 'مدير الشركة',
+            'email' => 'manager.to.demote@example.test',
+            'password' => 'StrongPass123456!',
+            'is_company_manager' => true,
+        ]);
+
+        app(StaffManagementService::class)->updateEmployee($actor, (int) $manager->id, [
+            'name' => $manager->name,
+            'email' => $manager->email,
+            'is_company_manager' => false,
+            'departments' => [Department::Rental->value, Department::Resale->value],
+        ]);
+
+        $events = AuditEvent::query()->where('event_key', 'staff.employee_updated')->get();
+        $this->assertCount(2, $events);
+        $this->assertTrue($events->every(fn (AuditEvent $event): bool => $event->before_values['is_company_manager'] === true
+            && $event->after_values['is_company_manager'] === false
+            && $event->before_values['department_access'] === true
+            && $event->after_values['department_access'] === true
+        ));
     }
 }
