@@ -12,17 +12,21 @@ use App\Models\ResaleArea;
 use App\Models\ResaleRequest;
 use App\Models\User;
 use App\Models\UserDepartment;
+use App\Notifications\WorkflowEventNotification;
 use App\Services\BrokerService;
 use App\Services\ContactChangeApprovalService;
 use App\Services\CustomerFollowUpService;
 use App\Services\CustomerService;
 use App\Services\RecommendationService;
 use App\Services\RequestService;
+use App\Services\StaffManagementService;
 use App\Services\WorkflowNotificationService;
 use Carbon\Carbon;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class WorkflowNotificationsTest extends TestCase
@@ -37,6 +41,113 @@ class WorkflowNotificationsTest extends TestCase
             $indexes,
             static fn (array $index): bool => $index['columns'] === ['workflow_event_key'],
         ));
+    }
+
+    public function test_employee_notification_feed_hides_alerts_for_departments_they_no_longer_access(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $employee->departmentMemberships()->create(['department' => Department::Rental->value]);
+        $employee->departmentMemberships()->create(['department' => Department::Resale->value]);
+
+        $createNotification = static function (User $recipient, Department $department): string {
+            $id = (string) Str::uuid();
+            DB::table('notifications')->insert([
+                'id' => $id,
+                'type' => WorkflowEventNotification::class,
+                'notifiable_type' => $recipient->getMorphClass(),
+                'notifiable_id' => $recipient->getKey(),
+                'data' => json_encode([
+                    'format' => 'filament',
+                    'title' => 'تنبيه اختبار',
+                    'workflow' => ['department' => $department->value],
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'read_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+                'workflow_event_key' => 'test.department_scope:'.$department->value.':'.$recipient->id,
+            ]);
+
+            return $id;
+        };
+
+        $employeeNotificationIds = [];
+        $managerNotificationIds = [];
+        foreach ([Department::Rental, Department::Resale] as $department) {
+            $employeeNotificationIds[$department->value] = $createNotification($employee, $department);
+            $managerNotificationIds[$department->value] = $createNotification($manager, $department);
+        }
+
+        app(StaffManagementService::class)->updateEmployee($manager, $employee->id, [
+            'name' => $employee->name,
+            'email' => $employee->email,
+            'departments' => [Department::Rental->value],
+        ]);
+
+        $this->actingAs($manager);
+        $componentClass = Filament::getPanel('admin')->getDatabaseNotificationsLivewireComponent();
+        $managerVisibleNotificationIds = app($componentClass)->getNotificationsQuery()->pluck('id')->all();
+        $this->assertContains($managerNotificationIds[Department::Rental->value], $managerVisibleNotificationIds);
+        $this->assertContains($managerNotificationIds[Department::Resale->value], $managerVisibleNotificationIds);
+
+        $this->actingAs($employee->fresh());
+        $employeeVisibleNotificationIds = app($componentClass)->getNotificationsQuery()->pluck('id')->all();
+
+        $this->assertContains($employeeNotificationIds[Department::Rental->value], $employeeVisibleNotificationIds);
+        $this->assertNotContains($employeeNotificationIds[Department::Resale->value], $employeeVisibleNotificationIds);
+
+        Livewire::actingAs($employee->fresh())
+            ->test($componentClass)
+            ->call('markNotificationAsRead', $employeeNotificationIds[Department::Resale->value]);
+
+        $this->assertTrue(DB::table('notifications')
+            ->where('id', $employeeNotificationIds[Department::Resale->value])
+            ->whereNull('read_at')
+            ->exists());
+
+        Livewire::actingAs($employee->fresh())
+            ->test($componentClass)
+            ->call('markNotificationAsRead', $employeeNotificationIds[Department::Rental->value]);
+
+        $this->assertFalse(DB::table('notifications')
+            ->where('id', $employeeNotificationIds[Department::Rental->value])
+            ->whereNull('read_at')
+            ->exists());
+    }
+
+    public function test_employee_without_department_access_sees_no_workflow_alerts_but_keeps_generic_filament_notifications(): void
+    {
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $workflowId = (string) Str::uuid();
+        $genericId = (string) Str::uuid();
+
+        foreach ([
+            [$workflowId, WorkflowEventNotification::class, ['workflow' => ['department' => Department::Rental->value]]],
+            [$genericId, 'App\\Notifications\\GenericTestNotification', []],
+        ] as [$id, $type, $extraData]) {
+            DB::table('notifications')->insert([
+                'id' => $id,
+                'type' => $type,
+                'notifiable_type' => $employee->getMorphClass(),
+                'notifiable_id' => $employee->getKey(),
+                'data' => json_encode([
+                    'format' => 'filament',
+                    'title' => 'تنبيه اختبار',
+                    ...$extraData,
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                'read_at' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+                'workflow_event_key' => 'test.notification_scope:'.$id,
+            ]);
+        }
+
+        $this->actingAs($employee);
+        $componentClass = Filament::getPanel('admin')->getDatabaseNotificationsLivewireComponent();
+        $visibleNotificationIds = app($componentClass)->getNotificationsQuery()->pluck('id')->all();
+
+        $this->assertNotContains($workflowId, $visibleNotificationIds);
+        $this->assertContains($genericId, $visibleNotificationIds);
     }
 
     public function test_retiring_request_reminders_matches_the_exact_event_prefix(): void

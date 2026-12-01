@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use App\Auth\SafeAppAuthentication;
 use App\Filament\Pages\Auth\EditProfile;
+use App\Filament\Support\DepartmentScopedDatabaseNotifications;
 use App\Filament\Widgets\OperationalRequestsOverview;
 use App\Http\Middleware\RestrictAdminPanelByIp;
 use App\Http\Middleware\SetSecurityHeaders;
@@ -18,6 +19,7 @@ use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\View\PanelsRenderHook;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
@@ -33,7 +35,7 @@ class AdminPanelProvider extends PanelProvider
             ->default()
             ->id('admin')
             ->path('admin')
-            ->databaseNotifications()
+            ->databaseNotifications(livewireComponent: DepartmentScopedDatabaseNotifications::class)
             ->maxContentWidth('full')
             ->sidebarCollapsibleOnDesktop()
             ->sidebarWidth('16rem')
@@ -44,11 +46,11 @@ class AdminPanelProvider extends PanelProvider
             ->favicon(asset('images/brand/favicon.png'))
             ->renderHook(
                 PanelsRenderHook::BODY_END,
-                fn (): \Illuminate\Contracts\Support\Htmlable => view('filament.admin.phone-country-dropdown'),
+                fn (): Htmlable => view('filament.admin.phone-country-dropdown'),
             )
             ->renderHook(
                 PanelsRenderHook::BODY_END,
-                fn (): \Illuminate\Contracts\Support\Htmlable => view('filament.admin.date-time-picker-portal'),
+                fn (): Htmlable => view('filament.admin.date-time-picker-portal'),
             )
             ->login()
             ->defaultAvatarProvider(DefaultAvatarProvider::class)
