@@ -303,7 +303,8 @@ final class RequestFormSchema
                         ->label('موعد المتابعة القادمة')
                         ->native(false)
                         ->seconds(false)
-                        ->minDate(now()->addMinute())
+                        ->minDate(today())
+                        ->rule('after:now')
                         ->required()] : []),
                 ])
                 ->columns(2),

@@ -29,6 +29,11 @@ abstract class CustomerFollowUpResource extends Resource
 {
     abstract public static function department(): Department;
 
+    protected static function fixedCategoryFilter(): ?string
+    {
+        return null;
+    }
+
     public static function canViewAny(): bool
     {
         return auth()->user()?->canWorkInDepartment(static::department()) ?? false;
@@ -53,7 +58,7 @@ abstract class CustomerFollowUpResource extends Resource
     {
         $actor = auth()->user();
 
-        return parent::getEloquentQuery()
+        $query = parent::getEloquentQuery()
             ->with(['customer.phoneNumbers', 'owner', 'request', 'deal', 'activities.actor', 'activities.deal'])
             ->withCount('activities')
             ->where(function (Builder $query): Builder {
@@ -64,6 +69,12 @@ abstract class CustomerFollowUpResource extends Resource
                 ! $actor instanceof User,
                 fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
             );
+
+        if ($fixedCategory = static::fixedCategoryFilter()) {
+            static::applyCategoryFilter($query, $fixedCategory);
+        }
+
+        return $query;
     }
 
     public static function getNavigationBadge(): ?string
@@ -92,9 +103,11 @@ abstract class CustomerFollowUpResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->headerActions([
-                self::startCustomerFollowUpHeaderAction(),
-            ])
+            ->headerActions(
+                (static::fixedCategoryFilter() === null || static::fixedCategoryFilter() === CustomerFollowUpCategory::LegacyWithoutRequest->value)
+                    ? [self::startCustomerFollowUpHeaderAction()]
+                    : [],
+            )
             ->columns([
                 TextColumn::make('customer_code')
                     ->label('كود العميل')
@@ -207,13 +220,15 @@ abstract class CustomerFollowUpResource extends Resource
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
-            ->filters([
-                SelectFilter::make('category')
-                    ->label('تصنيف المتابعة')
-                    ->options(static::categoryFilterOptions())
-                    ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
-                        ? static::applyCategoryFilter($query, (string) $data['value'])
-                        : $query),
+            ->filters(array_values(array_filter([
+                static::fixedCategoryFilter() === null
+                    ? SelectFilter::make('category')
+                        ->label('تصنيف المتابعة')
+                        ->options(static::categoryFilterOptions())
+                        ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
+                            ? static::applyCategoryFilter($query, (string) $data['value'])
+                            : $query)
+                    : null,
 
                 SelectFilter::make('urgency')
                     ->label('حالة المتابعة')
@@ -244,7 +259,7 @@ abstract class CustomerFollowUpResource extends Resource
                         ->pluck('name', 'id')
                         ->all())
                     ->searchable(),
-            ])
+            ])))
             ->recordActions([
                 Action::make('openWhatsApp')
                     ->label('فتح WhatsApp')
@@ -310,7 +325,8 @@ abstract class CustomerFollowUpResource extends Resource
                             ->label('المتابعة القادمة')
                             ->native(false)
                             ->seconds(false)
-                            ->minDate(now()->addMinute()),
+                            ->minDate(today())
+                            ->rule('after:now'),
                     ])
                     ->action(function (Model $record, array $data): void {
                         $actor = auth()->user();

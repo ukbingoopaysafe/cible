@@ -646,7 +646,7 @@ abstract class SectionRequestResource extends Resource
                     ->dehydrated(),
                 Textarea::make('notes')->label('ملاحظات الفحص')->rows(2)->maxLength(10000),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 $recommendationId = filled($data['recommendation_id'] ?? null) ? (int) $data['recommendation_id'] : null;
@@ -654,7 +654,11 @@ abstract class SectionRequestResource extends Resource
                     $recommendationClass = static::department() === Department::Rental ? RentalRecommendation::class : ResaleRecommendation::class;
                     abort_unless($recommendationClass::query()->whereKey($recommendationId)->where('request_id', $record->getKey())->exists(), 404);
                 }
-                app(RecommendationService::class)->recordInspection($actor, static::department(), $recommendationId, $data, (int) $record->getKey());
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->recordInspection($actor, static::department(), $recommendationId, $data, (int) $record->getKey()),
+                    $schema,
+                    'تعذر تسجيل فحص الشقة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تسجيل فحص الشقة');
@@ -668,13 +672,17 @@ abstract class SectionRequestResource extends Resource
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today()),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RecommendationService::class)->scheduleViewing($actor, static::department(), (int) $record->getKey(), $data);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->scheduleViewing($actor, static::department(), (int) $record->getKey(), $data),
+                    $schema,
+                    'تعذر تسجيل المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تسجيل المعاينة');
@@ -687,14 +695,18 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-calendar')
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->required(),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 abort_unless(static::viewingBelongsToRequest($record, (int) $data['viewing_id']), 404);
-                app(RecommendationService::class)->setViewingSchedule($actor, static::department(), (int) $data['viewing_id'], $data['scheduled_at']);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->setViewingSchedule($actor, static::department(), (int) $data['viewing_id'], $data['scheduled_at']),
+                    $schema,
+                    'تعذر تحديد موعد المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تحديد موعد المعاينة');
@@ -726,15 +738,19 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-arrow-uturn-left')
             ->schema([
                 Select::make('viewing_id')->label('المحاولة المؤجلة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today()),
+                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني (اختياري)')->maxLength(160),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 abort_unless(static::viewingBelongsToRequest($record, (int) $data['viewing_id']), 404);
-                app(RecommendationService::class)->postponeViewing($actor, static::department(), (int) $data['viewing_id'], $data);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->postponeViewing($actor, static::department(), (int) $data['viewing_id'], $data),
+                    $schema,
+                    'تعذر تأجيل المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم حفظ المحاولة المؤجلة وإنشاء محاولة جديدة');
@@ -750,11 +766,15 @@ abstract class SectionRequestResource extends Resource
                 Textarea::make('cancellation_reason')->label('سبب الإلغاء')->rows(3)->required()->maxLength(10000),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 abort_unless(static::viewingBelongsToRequest($record, (int) $data['viewing_id']), 404);
-                app(RecommendationService::class)->cancelViewing($actor, static::department(), (int) $data['viewing_id'], $data['cancellation_reason'] ?? null);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->cancelViewing($actor, static::department(), (int) $data['viewing_id'], $data['cancellation_reason'] ?? null),
+                    $schema,
+                    'تعذر إلغاء المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم إلغاء المعاينة');
@@ -790,12 +810,16 @@ abstract class SectionRequestResource extends Resource
                     ->rows(2)
                     ->maxLength(10000),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 $viewingClass = static::department() === Department::Rental ? RentalViewing::class : ResaleViewing::class;
                 abort_unless($viewingClass::query()->whereKey($data['viewing_id'])->where('request_id', $record->getKey())->exists(), 404);
-                app(RecommendationService::class)->recordViewingResult($actor, static::department(), (int) $data['viewing_id'], $data);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->recordViewingResult($actor, static::department(), (int) $data['viewing_id'], $data),
+                    $schema,
+                    'تعذر تسجيل نتيجة المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تسجيل نتيجة المعاينة');
@@ -869,19 +893,24 @@ abstract class SectionRequestResource extends Resource
                     ->label('موعد المتابعة القادمة')
                     ->native(false)
                     ->seconds(false)
-                    ->minDate(now()->addMinute())
+                    ->minDate(today())
+                    ->rule('after:now')
                     ->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->fillForm(fn (Model $record): array => ['next_follow_up_at' => $record->next_follow_up_at])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->setNextFollowUp(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    $data['next_follow_up_at'],
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->setNextFollowUp(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        $data['next_follow_up_at'],
+                    ),
+                    $schema,
+                    'تعذر تحديث موعد المتابعة',
                 );
                 $record->refresh();
             })
@@ -1142,21 +1171,25 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-pause-circle')
             ->schema([
                 Textarea::make('pause_reason')->label('سبب الإيقاف المؤقت')->rows(3)->required()->maxLength(10000),
-                DateTimePicker::make('resume_at')->label('موعد استئناف الطلب')->native(false)->seconds(false)->minDate(now()->addMinute())->required(),
+                DateTimePicker::make('resume_at')->label('موعد استئناف الطلب')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
                 Textarea::make('notes')->label('ملاحظات إضافية')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->pause(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    $data['pause_reason'],
-                    $data['resume_at'],
-                    null,
-                    $data['notes'] ?? null,
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->pause(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        $data['pause_reason'],
+                        $data['resume_at'],
+                        null,
+                        $data['notes'] ?? null,
+                    ),
+                    $schema,
+                    'تعذر إيقاف الطلب مؤقتًا',
                 );
                 $record->refresh();
             })
@@ -1169,14 +1202,18 @@ abstract class SectionRequestResource extends Resource
             ->label('استئناف')
             ->icon('heroicon-o-play-circle')
             ->schema([
-                DateTimePicker::make('next_follow_up_at')->label('موعد المتابعة القادمة')->native(false)->seconds(false)->minDate(now()->addMinute())->required(),
+                DateTimePicker::make('next_follow_up_at')->label('موعد المتابعة القادمة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
                 Textarea::make('notes')->label('ملاحظات')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Paused)
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->resume($actor, static::department(), (int) $record->getKey(), $data['next_follow_up_at'], $data['notes'] ?? null);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->resume($actor, static::department(), (int) $record->getKey(), $data['next_follow_up_at'], $data['notes'] ?? null),
+                    $schema,
+                    'تعذر استئناف الطلب',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم استئناف الطلب');
