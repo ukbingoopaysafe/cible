@@ -187,6 +187,8 @@ class RecommendationService
             'recommendation_id' => ['nullable', 'integer', Rule::exists($recommendationTable, 'id')],
             'scheduled_at' => ['nullable', 'date', 'after:now'],
             'field_representative_name' => ['nullable', 'string', 'max:160'],
+        ], [
+            'scheduled_at.after' => 'يجب أن يكون موعد المعاينة بعد الوقت الحالي.',
         ])->validate();
         if (! empty($validated['recommendation_id'])) {
             $recommendation = $this->recommendationClass($department)::query()->whereKey($validated['recommendation_id'])->where('request_id', $request->id)->first();
@@ -223,6 +225,8 @@ class RecommendationService
         $this->authorize($actor, $department);
         $validated = Validator::make(['scheduled_at' => $scheduledAt], [
             'scheduled_at' => ['required', 'date', 'after:now'],
+        ], [
+            'scheduled_at.after' => 'يجب أن يكون موعد المعاينة بعد الوقت الحالي.',
         ])->validate();
         $viewing = $this->viewingClass($department)::query()->findOrFail($viewingId);
         $this->ensureOpen($viewing->request);
@@ -265,6 +269,8 @@ class RecommendationService
         $validated = Validator::make($data, [
             'scheduled_at' => ['nullable', 'date', 'after:now'],
             'field_representative_name' => ['nullable', 'string', 'max:160'],
+        ], [
+            'scheduled_at.after' => 'يجب أن يكون موعد المعاينة بعد الوقت الحالي.',
         ])->validate();
         $viewing = $this->viewingClass($department)::query()->findOrFail($viewingId);
         $this->ensureOpen($viewing->request);

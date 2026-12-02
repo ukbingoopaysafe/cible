@@ -326,7 +326,8 @@ abstract class CustomerFollowUpResource extends Resource
                             ->native(false)
                             ->seconds(false)
                             ->minDate(today())
-                            ->rule('after:now'),
+                            ->rule('after:now')
+                            ->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                     ])
                     ->action(function (Model $record, array $data): void {
                         $actor = auth()->user();

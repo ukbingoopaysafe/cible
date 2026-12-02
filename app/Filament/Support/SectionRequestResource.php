@@ -672,7 +672,7 @@ abstract class SectionRequestResource extends Resource
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now']),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now'])->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160),
             ])
             ->action(function (Model $record, array $data, Schema $schema): void {
@@ -695,7 +695,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-calendar')
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
             ->action(function (Model $record, array $data, Schema $schema): void {
@@ -738,7 +738,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-arrow-uturn-left')
             ->schema([
                 Select::make('viewing_id')->label('المحاولة المؤجلة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now']),
+                DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now'])->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني (اختياري)')->maxLength(160),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
@@ -895,6 +895,7 @@ abstract class SectionRequestResource extends Resource
                     ->seconds(false)
                     ->minDate(today())
                     ->rule('after:now')
+                    ->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])
                     ->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
@@ -1171,7 +1172,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-pause-circle')
             ->schema([
                 Textarea::make('pause_reason')->label('سبب الإيقاف المؤقت')->rows(3)->required()->maxLength(10000),
-                DateTimePicker::make('resume_at')->label('موعد استئناف الطلب')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
+                DateTimePicker::make('resume_at')->label('موعد استئناف الطلب')->native(false)->seconds(false)->minDate(today())->rule('after:now')->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])->required(),
                 Textarea::make('notes')->label('ملاحظات إضافية')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
@@ -1202,7 +1203,7 @@ abstract class SectionRequestResource extends Resource
             ->label('استئناف')
             ->icon('heroicon-o-play-circle')
             ->schema([
-                DateTimePicker::make('next_follow_up_at')->label('موعد المتابعة القادمة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->required(),
+                DateTimePicker::make('next_follow_up_at')->label('موعد المتابعة القادمة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])->required(),
                 Textarea::make('notes')->label('ملاحظات')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Paused)

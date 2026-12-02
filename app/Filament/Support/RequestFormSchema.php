@@ -305,6 +305,7 @@ final class RequestFormSchema
                         ->seconds(false)
                         ->minDate(today())
                         ->rule('after:now')
+                        ->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])
                         ->required()] : []),
                 ])
                 ->columns(2),

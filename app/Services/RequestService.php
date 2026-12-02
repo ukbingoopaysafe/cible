@@ -777,6 +777,8 @@ class RequestService
         $this->authorizeDepartment($actor, $department);
         $validated = Validator::make(['next_follow_up_at' => $nextFollowUpAt], [
             'next_follow_up_at' => ['required', 'date', 'after:now'],
+        ], [
+            'next_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد الوقت الحالي.',
         ])->validate();
         $classes = $this->classesFor($department);
         $request = $classes['request']::query()->findOrFail($requestId);
@@ -850,6 +852,9 @@ class RequestService
             'resume_at' => ['required', 'date', 'after:now'],
             'resume_follow_up_at' => ['nullable', 'date', 'after:resume_at'],
             'notes' => ['nullable', 'string', 'max:10000'],
+        ], [
+            'resume_at.after' => 'يجب أن يكون موعد استئناف الطلب بعد الوقت الحالي.',
+            'resume_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد موعد استئناف الطلب.',
         ])->validate();
         $classes = $this->classesFor($department);
         $request = $classes['request']::query()->findOrFail($requestId);
@@ -879,6 +884,8 @@ class RequestService
         $validated = Validator::make(['next_follow_up_at' => $nextFollowUpAt, 'notes' => $notes], [
             'next_follow_up_at' => ['required', 'date', 'after:now'],
             'notes' => ['nullable', 'string', 'max:10000'],
+        ], [
+            'next_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد الوقت الحالي.',
         ])->validate();
         $classes = $this->classesFor($department);
         $request = $classes['request']::query()->findOrFail($requestId);
