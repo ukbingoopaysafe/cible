@@ -36,6 +36,7 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->databaseNotifications(livewireComponent: DepartmentScopedDatabaseNotifications::class)
+            ->databaseNotificationsPolling('15s')
             ->maxContentWidth('full')
             ->sidebarCollapsibleOnDesktop()
             ->sidebarWidth('16rem')
