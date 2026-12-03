@@ -6,7 +6,7 @@ use App\Enums\Department;
 use App\Models\User;
 use App\Notifications\WorkflowEventNotification;
 use Filament\Actions\Action;
-use Filament\Notifications\Livewire\DatabaseNotifications;
+use Filament\Livewire\DatabaseNotifications;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
