@@ -824,9 +824,11 @@ body,
     max-width: calc(100vw - 2rem) !important;
 }
 
-.fi-dropdown-panel.fi-scrollable {
+.fi-dropdown-panel.fi-scrollable,
+.fi-dropdown-panel:has(.fi-select-input-options-ctn) {
     overflow-y: auto !important;
     overscroll-behavior: contain !important;
+    max-height: min(15rem, 45dvh) !important;
 }
 
 /* Custom sleek scrollbar for dropdowns and overlay panels */
@@ -1871,6 +1873,10 @@ body,
     flex-direction: column !important;
     overflow: hidden !important;
     margin: 0 auto !important;
+}
+
+.fi-modal:not(.fi-modal-slide-over) .fi-modal-window:has(.fi-select-input .fi-dropdown-panel:not([style*="display: none"])) {
+    overflow: visible !important;
 }
 
 .dark .fi-modal-window {
