@@ -68,13 +68,18 @@ abstract class BrokerResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->heading(static::department() === Department::Rental ? 'وسطاء الإيجار' : 'وسطاء البيع')
+            ->description('إدارة بيانات الوسطاء وأرقام التواصل ومتابعة الطلبات المرتبطة بهم.')
             ->searchPlaceholder('بحث بالاسم أو الهاتف...')
+            ->defaultSort('id', 'desc')
+            ->columnManagerMaxHeight('24rem')
             ->columns([
                 TextColumn::make('name')
                     ->label('اسم الوسيط')
                     ->description(fn (Model $record): ?string => (int) ($record->pending_contact_change_requests_count ?? 0) > 0 ? 'طلب تعديل بانتظار المدير' : null)
                     ->searchable()
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(),
                 TextColumn::make('primary_phone')
                     ->label('الهاتف الأساسي')
                     ->state(fn (Model $record): ?string => $record->primaryPhone()?->phone_e164)
@@ -82,20 +87,51 @@ abstract class BrokerResource extends Resource
                     ->description(fn (Model $record): ?string => ($count = $record->phoneNumbers->where('is_primary', false)->count()) > 0
                         ? "{$count} رقم إضافي"
                         : null)
-                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->whereHas(
-                        'phoneNumbers',
-                        fn (Builder $phones): Builder => $phones->where('phone_e164', 'like', "%{$search}%"),
-                    ))
-                    ->placeholder('—'),
+                    ->searchable(query: function (Builder $query, string $search): Builder {
+                        $trimmed = trim($search);
+                        $normalizedLocal = ltrim($trimmed, '0');
+
+                        return $query->whereHas('phoneNumbers', function (Builder $phones) use ($trimmed, $normalizedLocal): void {
+                            $phones->where('phone_e164', 'like', "%{$trimmed}%");
+                            if ($normalizedLocal !== '' && $normalizedLocal !== $trimmed) {
+                                $phones->orWhere('phone_e164', 'like', "%{$normalizedLocal}%");
+                            }
+                        });
+                    })
+                    ->placeholder('—')
+                    ->toggleable(),
                 TextColumn::make('primary_phone_country')
                     ->label('الدولة')
                     ->state(fn (Model $record): ?string => PhoneCountries::display($record->primaryPhone()?->phone_country))
                     ->placeholder('—')
                     ->toggleable(),
-                TextColumn::make('requests_count')->label('عدد الطلبات')->sortable(),
-                TextColumn::make('created_at')->label('تاريخ التسجيل')->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))->html()->sortable()->toggleable(),
+                TextColumn::make('requests_count')->label('عدد الطلبات')->sortable()->toggleable(),
+                TextColumn::make('created_at')->label('تاريخ التسجيل')->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))->html()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->recordActions([
+                Action::make('openWhatsApp')
+                    ->label('فتح WhatsApp')
+                    ->icon('heroicon-o-chat-bubble-left-right')
+                    ->color('success')
+                    ->iconButton()
+                    ->tooltip('فتح WhatsApp')
+                    ->url(fn (Model $record): string => static::whatsAppUrl($record->primaryPhone()?->phone_e164))
+                    ->openUrlInNewTab()
+                    ->visible(fn (Model $record): bool => static::hasValidWhatsAppPhone($record->primaryPhone()?->phone_e164)),
+                Action::make('viewBrokerRequests')
+                    ->label('طلبات الوسيط')
+                    ->icon('heroicon-o-clipboard-document-list')
+                    ->iconButton()
+                    ->tooltip('طلبات الوسيط')
+                    ->modalHeading(fn (Model $record): string => "طلبات الوسيط: {$record->name}")
+                    ->modalDescription('سجل للقراءة فقط بالطلبات المرتبطة بهذا الوسيط في هذا القسم.')
+                    ->modalSubmitAction(false)
+                    ->modalCancelActionLabel('إغلاق')
+                    ->modalContent(fn (Model $record) => view('filament.modals.broker-requests', [
+                        'requests' => $record->requests()->with(['customer', 'area', 'owner'])->latest()->get(),
+                        'department' => static::department(),
+                    ]))
+                    ->visible(fn (Model $record): bool => (int) ($record->requests_count ?? 0) > 0),
                 static::getBrokerActionsGroup(),
             ]);
     }
@@ -125,7 +161,7 @@ abstract class BrokerResource extends Resource
                         'requests' => $record->requests()->with(['customer', 'area', 'owner'])->latest()->get(),
                         'department' => static::department(),
                     ]))
-                    ->visible(fn (Model $record): bool => $record->requests()->exists()),
+                    ->visible(fn (Model $record): bool => (int) ($record->requests_count ?? 0) > 0),
                 Action::make('editBroker')
                     ->label('تعديل الوسيط')
                     ->icon('heroicon-o-pencil-square')
@@ -190,10 +226,14 @@ abstract class BrokerResource extends Resource
                             ->helperText('سيُسجَّل سبب الحذف في سجل التدقيق.'),
                     ])
                     ->requiresConfirmation()
-                    ->action(function (Model $record, array $data): void {
+                    ->action(function (Model $record, array $data, Schema $schema): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(BrokerService::class)->delete($actor, static::department(), (int) $record->getKey(), $data['reason']);
+                        FilamentValidationHandler::run(
+                            fn () => app(BrokerService::class)->delete($actor, static::department(), (int) $record->getKey(), $data['reason']),
+                            $schema,
+                            'تعذر حذف الوسيط'
+                        );
                     })
                     ->successNotificationTitle('تم حذف الوسيط وتسجيل العملية'),
             ])
@@ -261,6 +301,18 @@ abstract class BrokerResource extends Resource
                 );
             })
             ->successNotificationTitle('تمت إضافة الوسيط');
+    }
+
+    private static function hasValidWhatsAppPhone(?string $phone): bool
+    {
+        return is_string($phone) && preg_match('/^\+[1-9]\d{7,14}$/', $phone) === 1;
+    }
+
+    private static function whatsAppUrl(string $phone): string
+    {
+        abort_unless(static::hasValidWhatsAppPhone($phone), 404);
+
+        return 'https://wa.me/'.substr($phone, 1);
     }
 
 }

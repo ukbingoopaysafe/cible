@@ -36,7 +36,6 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
@@ -90,7 +89,10 @@ abstract class CustomerResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->heading(static::department() === Department::Rental ? 'عملاء الإيجار' : 'عملاء البيع')
+            ->description('إدارة بيانات العملاء، أرقام التواصل، المتابعات، والأرشفة.')
             ->searchPlaceholder('بحث بالكود، الاسم، أو الهاتف...')
+            ->defaultSort('id', 'desc')
             ->headerActions([
                 self::importCustomersAction(),
                 self::downloadImportTemplateAction(),
@@ -122,25 +124,30 @@ abstract class CustomerResource extends Resource
                     ->description(fn (Model $record): ?string => ($count = $record->phoneNumbers->where('is_primary', false)->count()) > 0
                         ? "{$count} رقم إضافي"
                         : null)
-                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->whereHas(
-                        'phoneNumbers',
-                        fn (Builder $phones): Builder => $phones->where('phone_e164', 'like', "%{$search}%"),
-                    ))
+                    ->placeholder('—')
+                    ->searchable(query: function (Builder $query, string $search): Builder {
+                        $trimmed = trim($search);
+                        $normalizedLocal = ltrim($trimmed, '0');
+
+                        return $query->whereHas('phoneNumbers', function (Builder $phones) use ($trimmed, $normalizedLocal): void {
+                            $phones->where('phone_e164', 'like', "%{$trimmed}%");
+                            if ($normalizedLocal !== '' && $normalizedLocal !== $trimmed) {
+                                $phones->orWhere('phone_e164', 'like', "%{$normalizedLocal}%");
+                            }
+                        });
+                    })
                     ->toggleable(),
-                TextColumn::make('nationality')->label('الجنسية')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('nationality')->label('الجنسية')->placeholder('—')->searchable()->sortable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('requests_count')->label('الطلبات')->sortable()->toggleable(),
                 TextColumn::make('customer_follow_ups_count')->label('سجلات المتابعة')->badge()->color('info')->sortable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')->label('تاريخ التسجيل')->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))->html()->sortable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('deleted_at')->label('الحالة')->badge()
                     ->state(fn (Model $record): string => $record->trashed() ? 'مؤرشف' : 'نشط')
-                    ->color(fn (string $state): string => $state === 'مؤرشف' ? 'gray' : 'success')
+                    ->color(fn (string $state): string => $state === 'مؤرشف' ? 'warning' : 'success')
+                    ->visible(fn (): bool => auth()->user()?->canManageDepartment(static::department()) ?? false)
                     ->toggleable(),
             ])
-            ->filters([
-                TrashedFilter::make()
-                    ->label('الأرشيف')
-                    ->visible(fn (): bool => auth()->user()?->is_company_manager ?? false),
-            ])
+            ->filters([])
             ->columnManagerMaxHeight('24rem')
             ->recordActions([
                 Action::make('openWhatsApp')
@@ -168,7 +175,7 @@ abstract class CustomerResource extends Resource
                     ])),
                 static::getCustomerActionsGroup(),
             ])
-            ->paginated(static::department() !== Department::Rental);
+            ->paginated([10, 25, 50, 100]);
     }
 
     public static function getCustomerActionsGroup(): ActionGroup
@@ -188,6 +195,8 @@ abstract class CustomerResource extends Resource
                 Action::make('editCustomer')
                     ->label('تعديل العميل')
                     ->icon('heroicon-o-pencil-square')
+                    ->modalHeading(fn (Model $record): string => "تعديل بيانات: {$record->name}")
+                    ->modalDescription('حدّث بيانات العميل وأرقام هاتفه. أول رقم في القائمة هو الأساسي تلقائيًا.')
                     ->schema(static::formFields(editing: true))
                     ->modalSubmitActionLabel('حفظ التعديلات')
                     ->disabled(fn (Model $record): bool => ! (auth()->user()?->is_company_manager ?? false)
@@ -241,15 +250,18 @@ abstract class CustomerResource extends Resource
                     ->action(function (Model $record): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(CustomerFollowUpService::class)->startForCustomer($actor, static::department(), (int) $record->getKey());
+                        FilamentValidationHandler::run(
+                            fn () => app(CustomerFollowUpService::class)->startForCustomer($actor, static::department(), (int) $record->getKey()),
+                            errorTitle: 'تعذر بدء المتابعة'
+                        );
                     })
                     ->visible(function (Model $record): bool {
                         if ($record->trashed()) {
                             return false;
                         }
 
-                        return ! $record->requests()->exists()
-                            && ! $record->customerFollowUps()->whereNotNull('legacy_customer_id')->exists();
+                        return (int) ($record->requests_count ?? 0) === 0
+                            && ! $record->customerFollowUps->contains(fn (Model $followUp): bool => $followUp->legacy_customer_id !== null);
                     })
                     ->successNotificationTitle('تم بدء سجل متابعة العميل'),
                 Action::make('recordCustomerFollowUpActivity')
@@ -283,12 +295,18 @@ abstract class CustomerResource extends Resource
                                 Textarea::make('referral_details')->label('إحالة أو فرصة مستقبلية')->rows(2)->maxLength(10000),
                             ]),
                     ])
-                    ->action(function (Model $record, array $data): void {
+                    ->action(function (Model $record, array $data, Schema $schema): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), (int) $record->getKey(), (int) $data['follow_up_id'], $data);
+                        FilamentValidationHandler::run(
+                            fn () => app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), (int) $record->getKey(), (int) $data['follow_up_id'], $data),
+                            $schema,
+                            'تعذر تسجيل التواصل'
+                        );
                     })
-                    ->visible(fn (Model $record): bool => ! $record->trashed() && self::actionableCustomerFollowUps($record)->exists())
+                    ->visible(fn (Model $record): bool => ! $record->trashed()
+                        && $record->customerFollowUps->contains(fn (Model $followUp): bool => $followUp->category !== null
+                            && ($followUp->legacy_customer_id === null || (int) ($record->requests_count ?? 0) === 0)))
                     ->successNotificationTitle('تم تسجيل التواصل وتحديث موعد المتابعة'),
                 Action::make('customerFollowUpHistory')
                     ->label('سجل متابعة العميل')
@@ -300,7 +318,7 @@ abstract class CustomerResource extends Resource
                     ->modalContent(fn (Model $record) => view('filament.modals.customer-follow-up-history', [
                         'customerFollowUps' => $record->customerFollowUps()->with(['owner', 'request', 'deal', 'activities.actor', 'activities.deal'])->orderByDesc('id')->get(),
                     ]))
-                    ->visible(fn (Model $record): bool => $record->customerFollowUps()->exists()),
+                    ->visible(fn (Model $record): bool => (int) ($record->customer_follow_ups_count ?? 0) > 0),
             ])
                 ->label('متابعة العميل')
                 ->icon('heroicon-o-heart')
@@ -312,26 +330,42 @@ abstract class CustomerResource extends Resource
                     ->icon('heroicon-o-archive-box')
                     ->color('warning')
                     ->requiresConfirmation()
+                    ->modalHeading(fn (Model $record): string => "أرشفة العميل: {$record->name}")
                     ->modalSubmitActionLabel('أرشفة العميل')
-                    ->modalDescription('سيتم إخفاء العميل من القوائم الجديدة مع الاحتفاظ بسجل طلباته. يمكن استعادته لاحقًا.')
+                    ->modalDescription('سيتم نقل العميل إلى تبويب «المؤرشفون» مع الاحتفاظ بسجل طلباته، ويمكنك استعادته من هناك في أي وقت.')
                     ->visible(fn (Model $record): bool => ! $record->trashed()
                         && (auth()->user()?->canManageDepartment(static::department()) ?? false))
                     ->action(function (Model $record): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(CustomerService::class)->archive($actor, static::department(), (int) $record->getKey());
-                        Notification::make()->title('تمت أرشفة العميل')->success()->send();
+                        FilamentValidationHandler::run(
+                            function () use ($actor, $record): void {
+                                app(CustomerService::class)->archive($actor, static::department(), (int) $record->getKey());
+                                Notification::make()->title('تمت أرشفة العميل — يمكنك استعادته من تبويب «المؤرشفون»')->success()->send();
+                            },
+                            errorTitle: 'تعذر أرشفة العميل'
+                        );
                     }),
                 Action::make('restoreCustomer')
                     ->label('استعادة العميل')
                     ->icon('heroicon-o-arrow-uturn-left')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalHeading(fn (Model $record): string => "استعادة العميل: {$record->name}")
+                    ->modalDescription('سيعود العميل إلى قائمة العملاء النشطين.')
+                    ->modalSubmitActionLabel('استعادة العميل')
                     ->visible(fn (Model $record): bool => $record->trashed()
                         && (auth()->user()?->canManageDepartment(static::department()) ?? false))
                     ->action(function (Model $record): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(CustomerService::class)->restore($actor, static::department(), (int) $record->getKey());
-                        Notification::make()->title('تمت استعادة العميل')->success()->send();
+                        FilamentValidationHandler::run(
+                            function () use ($actor, $record): void {
+                                app(CustomerService::class)->restore($actor, static::department(), (int) $record->getKey());
+                                Notification::make()->title('تمت استعادة العميل إلى النشطين')->success()->send();
+                            },
+                            errorTitle: 'تعذر استعادة العميل'
+                        );
                     }),
             ])
                 ->label('الأرشفة')
@@ -376,14 +410,20 @@ abstract class CustomerResource extends Resource
                     ->rules(['extensions:xlsx', 'max:10240'])
                     ->helperText('بحد أقصى 10 ميجابايت و5,000 صف. يجب مطابقة أعمدة القالب.'),
             ])
-            ->action(function (array $data) {
+            ->action(function (array $data, Schema $schema) {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User && $data['file'] instanceof TemporaryUploadedFile, 403);
                 $path = $data['file']->getRealPath();
                 abort_unless(is_string($path), 422, 'تعذر الوصول إلى الملف المرفوع.');
 
-                $result = app(CustomerSpreadsheetImportService::class)
-                    ->import($actor, static::department(), $path);
+                $result = FilamentValidationHandler::run(
+                    fn () => app(CustomerSpreadsheetImportService::class)->import($actor, static::department(), $path),
+                    $schema,
+                    'تعذر استيراد ملف العملاء'
+                );
+                if (! is_array($result)) {
+                    return;
+                }
 
                 Notification::make()
                     ->title('اكتمل استيراد العملاء')
@@ -435,6 +475,8 @@ abstract class CustomerResource extends Resource
     {
         return Action::make('createCustomer')
             ->label('إضافة عميل')
+            ->modalHeading('إضافة عميل جديد')
+            ->modalDescription('أدخل بيانات العميل وأرقام التواصل. أول رقم في القائمة هو الأساسي تلقائيًا.')
             ->modalSubmitActionLabel('إضافة العميل')
             ->schema(static::formFields())
             ->action(function (array $data, Schema $schema): void {
@@ -508,11 +550,13 @@ abstract class CustomerResource extends Resource
             ContactPhonesField::make(required: true),
             Checkbox::make('reviewed_similar_names')
                 ->label('تأكيد: هذا عميل مختلف رغم تشابه الاسم.')
-                ->visible(fn (Get $get, ?Model $record = null): bool => app(CustomerService::class)->hasSimilarNames(
-                    static::department(),
-                    (string) $get('name'),
-                    $record ? (int) $record->getKey() : null,
-                ))
+                ->helperText('يظهر التنبيه عند وجود عميل آخر باسم مشابه لتجنب التكرار.')
+                ->visible(fn (Get $get, ?Model $record = null): bool => auth()->user() instanceof User
+                    && app(CustomerService::class)->hasSimilarNames(
+                        static::department(),
+                        (string) $get('name'),
+                        $record ? (int) $record->getKey() : null,
+                    ))
                 ->columnSpanFull(),
         ];
 

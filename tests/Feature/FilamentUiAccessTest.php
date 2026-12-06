@@ -693,7 +693,7 @@ class FilamentUiAccessTest extends TestCase
 
         Livewire::actingAs($manager)
             ->test(ListRentalCustomers::class)
-            ->filterTable('trashed', true)
+            ->set('activeTab', 'all')
             ->assertTableColumnFormattedStateSet('deleted_at', 'نشط', $activeCustomer)
             ->assertTableColumnFormattedStateSet(
                 'deleted_at',
@@ -723,7 +723,7 @@ class FilamentUiAccessTest extends TestCase
         $archivedCustomer = RentalCustomer::withTrashed()->findOrFail($customer->id);
         Livewire::actingAs($manager)
             ->test(ListRentalCustomers::class)
-            ->filterTable('trashed', false)
+            ->set('activeTab', 'archived')
             ->callAction(TestAction::make('restoreCustomer')->table($archivedCustomer))
             ->assertHasNoTableActionErrors();
 
@@ -744,6 +744,37 @@ class FilamentUiAccessTest extends TestCase
             ->assertHasNoTableActionErrors();
 
         $this->assertDatabaseHas('rental_areas', ['id' => $area->id, 'deleted_at' => null]);
+    }
+
+    public function test_manager_can_view_and_restore_archived_customer_from_archived_tab(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $manager->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $employee->departmentMemberships()->create(['department' => Department::Rental]);
+
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل تبويب الأرشيف',
+            'phone' => '01012345569',
+            'phone_country' => 'EG',
+        ]);
+        app(CustomerService::class)->archive($manager, Department::Rental, $customer->id);
+
+        Livewire::actingAs($employee)
+            ->test(ListRentalCustomers::class)
+            ->assertDontSee('المؤرشفون')
+            ->assertDontSee('عميل تبويب الأرشيف');
+
+        $archivedCustomer = RentalCustomer::withTrashed()->findOrFail($customer->id);
+        Livewire::actingAs($manager)
+            ->test(ListRentalCustomers::class)
+            ->assertSee('المؤرشفون')
+            ->set('activeTab', 'archived')
+            ->assertSee('عميل تبويب الأرشيف')
+            ->callAction(TestAction::make('restoreCustomer')->table($archivedCustomer))
+            ->assertHasNoTableActionErrors();
+
+        $this->assertDatabaseHas('rental_customers', ['id' => $customer->id, 'deleted_at' => null]);
     }
 
     public function test_manager_can_create_a_broker_request_then_link_the_customer_through_the_request_action(): void
