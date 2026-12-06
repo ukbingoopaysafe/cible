@@ -23,7 +23,7 @@ class ListRentalCustomerFollowUps extends ListRecords
             'all' => Tab::make('الكل'),
             'rented_completed' => Tab::make('العملاء المستأجرة')
                 ->modifyQueryUsing(fn (Builder $query): Builder => RentalCustomerFollowUpResource::applyCategoryFilter($query, 'rented_completed')),
-            'unsuccessful' => Tab::make('العملاء اللي لم يتم التأجير لهم')
+            'unsuccessful' => Tab::make('عملاء لم يتم التأجير لهم')
                 ->modifyQueryUsing(fn (Builder $query): Builder => RentalCustomerFollowUpResource::applyCategoryFilter($query, 'unsuccessful')),
             'in_rental_period' => Tab::make('العملاء في فترة الإيجار')
                 ->modifyQueryUsing(fn (Builder $query): Builder => RentalCustomerFollowUpResource::applyCategoryFilter($query, 'in_rental_period')),

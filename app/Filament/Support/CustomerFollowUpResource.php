@@ -464,7 +464,7 @@ abstract class CustomerFollowUpResource extends Resource
                 CustomerFollowUpCategory::Successful => static::isInRentalPeriod($record)
                     ? 'العملاء في فترة الإيجار'
                     : 'العملاء المستأجرة',
-                CustomerFollowUpCategory::Unsuccessful => 'العملاء اللي لم يتم التأجير لهم',
+                CustomerFollowUpCategory::Unsuccessful => 'عملاء لم يتم التأجير لهم',
                 CustomerFollowUpCategory::LegacyWithoutRequest => 'العملاء بدون طلب',
                 default => 'سجل تاريخي غير مصنف',
             };
@@ -498,7 +498,7 @@ abstract class CustomerFollowUpResource extends Resource
         if (static::department() === Department::Rental) {
             return [
                 'rented_completed' => 'العملاء المستأجرة',
-                'unsuccessful' => 'العملاء اللي لم يتم التأجير لهم',
+                'unsuccessful' => 'عملاء لم يتم التأجير لهم',
                 'in_rental_period' => 'العملاء في فترة الإيجار',
                 'legacy_without_request' => 'العملاء بدون طلب',
             ];

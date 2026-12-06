@@ -16,9 +16,9 @@ class RentalCustomerFollowUpResource extends CustomerFollowUpResource
 
     protected static ?string $modelLabel = 'متابعة العميل';
 
-    protected static ?string $pluralModelLabel = 'متابعات العملاء';
+    protected static ?string $pluralModelLabel = 'متابعات عملاء الإيجار';
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-heart';
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-chat-bubble-left-right';
 
     protected static string|\UnitEnum|null $navigationGroup = 'الإيجار';
 

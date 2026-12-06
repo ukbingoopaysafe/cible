@@ -16,9 +16,9 @@ class ResaleCustomerFollowUpResource extends CustomerFollowUpResource
 
     protected static ?string $modelLabel = 'متابعة العميل';
 
-    protected static ?string $pluralModelLabel = 'متابعات العملاء';
+    protected static ?string $pluralModelLabel = 'متابعات عملاء البيع';
 
-    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-heart';
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-chat-bubble-left-right';
 
     protected static string|\UnitEnum|null $navigationGroup = 'البيع';
 

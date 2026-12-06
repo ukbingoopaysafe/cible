@@ -14,7 +14,7 @@ use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Navigation\MenuItem;
-use Filament\Navigation\NavigationItem;
+use Filament\Navigation\NavigationGroup;
 use Filament\Pages\Dashboard;
 use Filament\Panel;
 use Filament\PanelProvider;
@@ -68,14 +68,10 @@ class AdminPanelProvider extends PanelProvider
                     ->icon('heroicon-o-user')
                     ->sort(0),
             ])
-            ->navigationItems([
-                NavigationItem::make('الملف الشخصي')
-                    ->label('الملف الشخصي')
-                    ->url(fn (): ?string => filament()->getProfileUrl())
-                    ->icon('heroicon-o-user-circle')
-                    ->group('إدارة الشركة')
-                    ->sort(3)
-                    ->isActiveWhen(fn (): bool => request()->routeIs('filament.admin.auth.profile')),
+            ->navigationGroups([
+                NavigationGroup::make('الإيجار'),
+                NavigationGroup::make('البيع'),
+                NavigationGroup::make('إدارة الشركة'),
             ])
             ->multiFactorAuthentication(
                 providers: [SafeAppAuthentication::make()->recoverable()],

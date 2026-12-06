@@ -23,7 +23,7 @@ class RentalRequestResource extends SectionRequestResource
 
     protected static string | \UnitEnum | null $navigationGroup = 'الإيجار';
 
-    protected static ?int $navigationSort = 10;
+    protected static ?int $navigationSort = 5;
 
     public static function department(): Department
     {

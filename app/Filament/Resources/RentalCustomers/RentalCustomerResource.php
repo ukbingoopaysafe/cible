@@ -15,7 +15,7 @@ class RentalCustomerResource extends CustomerResource
     protected static ?string $pluralModelLabel = 'عملاء الإيجار';
     protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-users';
     protected static string | \UnitEnum | null $navigationGroup = 'الإيجار';
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 10;
 
     public static function department(): Department
     {

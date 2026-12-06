@@ -15,7 +15,7 @@ class ResaleCustomerResource extends CustomerResource
     protected static ?string $pluralModelLabel = 'عملاء البيع';
     protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-users';
     protected static string | \UnitEnum | null $navigationGroup = 'البيع';
-    protected static ?int $navigationSort = 5;
+    protected static ?int $navigationSort = 10;
 
     public static function department(): Department
     {
