@@ -43,7 +43,7 @@ class AdminPanelProvider extends PanelProvider
             ->viteTheme('resources/css/filament/admin/theme.css')
             ->brandName('Cible Real Estate')
             ->brandLogo(fn () => view('filament.admin.logo'))
-            ->brandLogoHeight('3.25rem')
+            ->brandLogoHeight('2.75rem')
             ->favicon(asset('images/brand/favicon.png'))
             ->renderHook(
                 PanelsRenderHook::BODY_END,
@@ -64,14 +64,14 @@ class AdminPanelProvider extends PanelProvider
                     ->sort(-1),
                 'profile_link' => MenuItem::make()
                     ->label('الملف الشخصي')
-                    ->url(fn (): string => filament()->getProfileUrl())
+                    ->url(fn (): ?string => filament()->getProfileUrl())
                     ->icon('heroicon-o-user')
                     ->sort(0),
             ])
             ->navigationItems([
                 NavigationItem::make('الملف الشخصي')
                     ->label('الملف الشخصي')
-                    ->url(fn (): string => filament()->getProfileUrl())
+                    ->url(fn (): ?string => filament()->getProfileUrl())
                     ->icon('heroicon-o-user-circle')
                     ->group('إدارة الشركة')
                     ->sort(3)

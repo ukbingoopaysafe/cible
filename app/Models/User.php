@@ -63,6 +63,11 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         ];
     }
 
+    /** @var array<string, bool> */
+    protected array $departmentAccessCache = [];
+
+    protected int $departmentAccessCacheVersion = -1;
+
     public function departmentMemberships(): HasMany
     {
         return $this->hasMany(UserDepartment::class);
@@ -74,9 +79,27 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             return true;
         }
 
-        return $this->departmentMemberships()
+        if ($this->departmentAccessCacheVersion !== UserDepartment::$cacheVersion) {
+            $this->departmentAccessCache = [];
+            $this->departmentAccessCacheVersion = UserDepartment::$cacheVersion;
+        }
+
+        if ($this->relationLoaded('departmentMemberships')) {
+            return $this->departmentMemberships->contains(
+                fn (UserDepartment $membership): bool => $membership->department === $department
+            );
+        }
+
+        return $this->departmentAccessCache[$department->value] ??= $this->departmentMemberships()
             ->where('department', $department->value)
             ->exists();
+    }
+
+    public function refresh()
+    {
+        $this->departmentAccessCache = [];
+
+        return parent::refresh();
     }
 
     public function canManageDepartment(Department $department): bool

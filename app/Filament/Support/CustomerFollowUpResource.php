@@ -85,6 +85,7 @@ abstract class CustomerFollowUpResource extends Resource
         }
 
         $count = static::getEloquentQuery()
+            ->whereNotNull('category')
             ->where('next_follow_up_at', '<=', now()->endOfDay())
             ->count();
 
@@ -94,6 +95,7 @@ abstract class CustomerFollowUpResource extends Resource
     public static function getNavigationBadgeColor(): ?string
     {
         $overdueCount = static::getEloquentQuery()
+            ->whereNotNull('category')
             ->where('next_follow_up_at', '<', now())
             ->count();
 

@@ -420,7 +420,7 @@ body,
 .fi-sidebar-group-label {
     font-size: 0.75rem !important;
     font-weight: 800 !important;
-    letter-spacing: 0.05em !important;
+    letter-spacing: normal !important;
     text-transform: uppercase !important;
     color: #c4a369 !important;
     padding-inline: 0.75rem !important;
@@ -472,6 +472,12 @@ body,
     background-color: rgba(255, 255, 255, 0.09) !important;
 }
 
+.fi-sidebar-item > a:focus-visible,
+.fi-sidebar-item > button:focus-visible {
+    outline: 2px solid #c4a369 !important;
+    outline-offset: 2px !important;
+}
+
 .fi-sidebar-item:hover .fi-sidebar-item-label,
 .fi-sidebar-item > a:hover .fi-sidebar-item-label,
 .fi-sidebar-item > button:hover .fi-sidebar-item-label {
@@ -516,6 +522,8 @@ body,
     font-size: 0.75rem !important;
     border-radius: 9999px !important;
     padding: 0.1rem 0.5rem !important;
+    min-width: 1.35rem !important;
+    justify-content: center !important;
 }
 
 /* Collapsed Sidebar Rail (Width 4.5rem / 72px) */
@@ -614,11 +622,18 @@ body,
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-label,
-    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-badge-ctn,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-label,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-btn,
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-group-collapse-btn {
         display: none !important;
+    }
+
+    .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-badge-ctn {
+        position: absolute !important;
+        top: 0.1rem !important;
+        inset-inline-start: 0.1rem !important;
+        margin: 0 !important;
+        display: flex !important;
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-active > a,
@@ -635,13 +650,11 @@ body,
     }
 
     .fi-sidebar:not(.fi-sidebar-open) .fi-sidebar-item-badge {
-        position: absolute !important;
-        top: 0.15rem !important;
-        inset-inline-start: 0.15rem !important;
-        min-width: 0.85rem !important;
-        height: 0.85rem !important;
+        min-width: 1rem !important;
+        height: 1rem !important;
         padding: 0 0.25rem !important;
-        font-size: 0.6rem !important;
+        font-size: 0.625rem !important;
+        line-height: 1 !important;
     }
 }
 
@@ -1800,6 +1813,38 @@ body,
     background-color: rgba(59, 130, 246, 0.2) !important;
     color: #60a5fa !important;
     border-color: rgba(59, 130, 246, 0.3) !important;
+}
+
+/* High-contrast solid badge overrides for always-dark sidebar (#0d211f) */
+.fi-sidebar .fi-badge.fi-color-danger {
+    background-color: #dc2626 !important;
+    color: #ffffff !important;
+    border-color: #dc2626 !important;
+}
+
+.fi-sidebar .fi-badge.fi-color-warning,
+.fi-sidebar .fi-badge.fi-color-primary {
+    background-color: #c4a369 !important;
+    color: #0d211f !important;
+    border-color: #c4a369 !important;
+}
+
+.fi-sidebar .fi-badge.fi-color-success {
+    background-color: #059669 !important;
+    color: #ffffff !important;
+    border-color: #059669 !important;
+}
+
+.fi-sidebar .fi-badge.fi-color-info {
+    background-color: #2563eb !important;
+    color: #ffffff !important;
+    border-color: #2563eb !important;
+}
+
+.fi-sidebar .fi-badge.fi-color-gray {
+    background-color: rgba(255, 255, 255, 0.16) !important;
+    color: #f8fafc !important;
+    border-color: rgba(255, 255, 255, 0.24) !important;
 }
 
 /* 6. PAGINATION */

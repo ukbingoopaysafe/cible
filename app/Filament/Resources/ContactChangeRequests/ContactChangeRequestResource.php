@@ -66,7 +66,12 @@ class ContactChangeRequestResource extends Resource
             ->where('status', ContactChangeRequestStatus::Pending->value);
 
         if (! $actor->is_company_manager) {
-            $departments = $actor->departmentMemberships()->pluck('department')->all();
+            $departments = [];
+            foreach (Department::cases() as $department) {
+                if ($actor->canWorkInDepartment($department)) {
+                    $departments[] = $department->value;
+                }
+            }
             $query->where('requested_by', $actor->id)->whereIn('department', $departments);
         }
 
