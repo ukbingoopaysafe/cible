@@ -140,7 +140,7 @@ class WorkflowNotificationService
         $title = $approved ? 'تمت الموافقة على طلب إعادة التعيين' : 'تم رفض طلب إعادة التعيين';
         $body = $approved
             ? "تمت الموافقة على إعادة تعيين {$this->requestCode($request)} إلى {$target?->name}."
-            : "تم رفض طلب إعادة تعيين {$this->requestCode($request)}.";
+            : "تم رفض طلب إعادة تعيين {$this->requestCode($request)}.".(filled($reassignment->decision_reason ?? null) ? " السبب: {$reassignment->decision_reason}" : '');
 
         $this->notify(
             $requester,

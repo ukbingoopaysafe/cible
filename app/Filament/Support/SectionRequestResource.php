@@ -1001,18 +1001,23 @@ abstract class SectionRequestResource extends Resource
                 return $actor instanceof User
                     && $actor->canWorkInDepartment(static::department())
                     && ! $actor->canManageDepartment(static::department())
+                    && (int) $record->owner_user_id === (int) $actor->id
                     && $record->status !== RequestStatus::Closed
                     && (int) ($record->pending_reassignment_count ?? 0) === 0;
             })
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->requestReassignment(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    (int) $data['target_user_id'],
-                    $data['reason'],
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->requestReassignment(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        (int) $data['target_user_id'],
+                        $data['reason'],
+                    ),
+                    $schema,
+                    'تعذر إرسال طلب تغيير المسؤول',
                 );
                 $record->refresh();
             })
@@ -1094,10 +1099,14 @@ abstract class SectionRequestResource extends Resource
                     && $actor->canManageDepartment(static::department())
                     && self::hasPendingReassignment($record);
             })
-            ->action(function (Model $record): void {
+            ->action(function (Model $record, ?Schema $schema = null): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->decideReassignment($actor, static::department(), (int) $record->getKey(), true);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->decideReassignment($actor, static::department(), (int) $record->getKey(), true),
+                    $schema,
+                    'تعذر اعتماد طلب إعادة التعيين',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تمت الموافقة على إعادة التعيين');
@@ -1108,8 +1117,14 @@ abstract class SectionRequestResource extends Resource
         return Action::make('rejectReassignment')
             ->label('رفض طلب تغيير المسؤول')
             ->color('danger')
-            ->requiresConfirmation()
             ->modalDescription(fn (Model $record): string => self::pendingReassignmentDescription((int) $record->getKey()))
+            ->schema([
+                Textarea::make('decision_reason')
+                    ->label('سبب الرفض')
+                    ->rows(3)
+                    ->maxLength(2000)
+                    ->required(),
+            ])
             ->visible(function (Model $record): bool {
                 $actor = auth()->user();
 
@@ -1117,10 +1132,20 @@ abstract class SectionRequestResource extends Resource
                     && $actor->canManageDepartment(static::department())
                     && self::hasPendingReassignment($record);
             })
-            ->action(function (Model $record): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->decideReassignment($actor, static::department(), (int) $record->getKey(), false);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->decideReassignment(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        false,
+                        $data['decision_reason'] ?? null,
+                    ),
+                    $schema,
+                    'تعذر رفض طلب إعادة التعيين',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم رفض طلب إعادة التعيين');

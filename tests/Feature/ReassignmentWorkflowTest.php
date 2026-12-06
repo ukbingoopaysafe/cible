@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Enums\Department;
+use App\Filament\Resources\ContactChangeRequests\Pages\ListContactChangeRequests;
+use App\Filament\Widgets\ReassignmentApprovalsWidget;
 use App\Models\RentalArea;
 use App\Models\User;
 use App\Services\CustomerService;
 use App\Services\RequestService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class ReassignmentWorkflowTest extends TestCase
@@ -69,5 +72,38 @@ class ReassignmentWorkflowTest extends TestCase
             'status' => 'rejected',
             'decided_by' => $manager->id,
         ]);
+    }
+
+    public function test_manager_approvals_page_and_widget_render_pending_reassignment_without_error(): void
+    {
+        $requester = User::factory()->create(['is_company_manager' => false, 'name' => 'موظف حالي']);
+        $requester->departmentMemberships()->create(['department' => Department::Rental]);
+        $target = User::factory()->create(['is_company_manager' => false, 'name' => 'موظف مقترح']);
+        $target->departmentMemberships()->create(['department' => Department::Rental]);
+        $manager = User::factory()->create(['is_company_manager' => true]);
+
+        $customer = app(CustomerService::class)->create($requester, Department::Rental, [
+            'name' => 'عميل مراجعة النقل',
+            'phone' => '01099887766',
+            'phone_country' => 'EG',
+        ]);
+        $request = app(RequestService::class)->create($requester, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        app(RequestService::class)->requestReassignment($requester, Department::Rental, $request->id, $target->id, 'توزيع المهام');
+
+        $this->actingAs($manager);
+
+        Livewire::test(ListContactChangeRequests::class)
+            ->assertOk();
+
+        Livewire::test(ReassignmentApprovalsWidget::class)
+            ->assertOk()
+            ->assertSee('عميل مراجعة النقل')
+            ->assertSee('موظف حالي')
+            ->assertSee('موظف مقترح');
     }
 }

@@ -112,16 +112,22 @@ final class ContactChangeApprovalService
                 ]);
             }
 
-            $subject = $request->subject;
+            $subject = $request->subject()->withTrashed()->first();
             if (! $subject instanceof Model) {
                 throw ValidationException::withMessages([
                     'request' => 'لم يعد سجل العميل أو الوسيط موجودًا؛ لا يمكن حسم الطلب.',
                 ]);
             }
 
+            if ($approved && method_exists($subject, 'trashed') && $subject->trashed()) {
+                throw ValidationException::withMessages([
+                    'request' => 'تمت أرشفة سجل العميل أو الوسيط؛ لا يمكن اعتماد التعديل. ارفض الطلب بدلًا من ذلك.',
+                ]);
+            }
+
             $department = $request->department;
             $this->assertSubjectDepartment($subject, $department);
-            $subject = $subject->newQuery()->lockForUpdate()->findOrFail($subject->getKey());
+            $subject = $subject->newQuery()->withTrashed()->lockForUpdate()->findOrFail($subject->getKey());
 
             if ($approved) {
                 $current = $this->snapshot($subject);

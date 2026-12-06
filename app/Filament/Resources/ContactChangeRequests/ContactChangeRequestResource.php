@@ -8,7 +8,9 @@ use App\Filament\Resources\ContactChangeRequests\Pages\ListContactChangeRequests
 use App\Filament\Support\FilamentValidationHandler;
 use App\Models\ContactChangeRequest;
 use App\Models\RentalCustomer;
+use App\Models\RentalRequestReassignment;
 use App\Models\ResaleCustomer;
+use App\Models\ResaleRequestReassignment;
 use App\Models\User;
 use App\Services\BrokerService;
 use App\Services\ContactChangeApprovalService;
@@ -39,7 +41,7 @@ class ContactChangeRequestResource extends Resource
 
     public static function getNavigationLabel(): string
     {
-        return auth()->user()?->is_company_manager ? 'مراجعة التعديلات' : 'طلباتي';
+        return auth()->user()?->is_company_manager ? 'الموافقات والمراجعات' : 'طلباتي';
     }
 
     public static function getNavigationBadge(): ?string
@@ -69,6 +71,24 @@ class ContactChangeRequestResource extends Resource
         }
 
         $count = $query->count();
+
+        if ($actor->is_company_manager) {
+            $count += RentalRequestReassignment::query()->where('status', 'pending')->count();
+            $count += ResaleRequestReassignment::query()->where('status', 'pending')->count();
+        } else {
+            if ($actor->canWorkInDepartment(Department::Rental)) {
+                $count += RentalRequestReassignment::query()
+                    ->where('status', 'pending')
+                    ->where('requested_by', $actor->id)
+                    ->count();
+            }
+            if ($actor->canWorkInDepartment(Department::Resale)) {
+                $count += ResaleRequestReassignment::query()
+                    ->where('status', 'pending')
+                    ->where('requested_by', $actor->id)
+                    ->count();
+            }
+        }
 
         return $count > 0 ? (string) $count : null;
     }
@@ -142,6 +162,8 @@ class ContactChangeRequestResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->heading('طلبات تعديل بيانات العملاء والوسطاء')
+            ->description('مراجعة التعديلات المقترحة على بيانات التواصل للعملاء والوسطاء.')
             ->columns([
                 TextColumn::make('created_at')
                     ->label('تاريخ الطلب')
@@ -189,8 +211,7 @@ class ContactChangeRequestResource extends Resource
                     ->label('الحالة')
                     ->options(collect(ContactChangeRequestStatus::cases())
                         ->mapWithKeys(fn (ContactChangeRequestStatus $status): array => [$status->value => $status->label()])
-                        ->all())
-                    ->default(ContactChangeRequestStatus::Pending->value),
+                        ->all()),
                 SelectFilter::make('department')
                     ->label('القسم')
                     ->options(collect(Department::cases())

@@ -27,6 +27,11 @@ class RentalRequestReassignment extends Model
         return $this->belongsTo(User::class, 'requested_by');
     }
 
+    public function fromUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'from_user_id');
+    }
+
     public function target(): BelongsTo
     {
         return $this->belongsTo(User::class, 'to_user_id');

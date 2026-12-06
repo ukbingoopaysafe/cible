@@ -69,6 +69,9 @@ class RequestService
 
         return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $target, $actor, $department, $validated): Model {
             $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
+            if ((int) $request->owner_user_id !== (int) $actor->id) {
+                throw new AuthorizationException('يمكن لمسؤول الطلب الحالي فقط تقديم طلب تغيير المسؤول.');
+            }
             if ($request->status === RequestStatus::Closed) {
                 throw ValidationException::withMessages(['request' => 'لا يمكن إعادة تعيين طلب مغلق.']);
             }
@@ -101,16 +104,21 @@ class RequestService
         });
     }
 
-    public function decideReassignment(User $actor, Department $department, int $requestId, bool $approved): Model
+    public function decideReassignment(User $actor, Department $department, int $requestId, bool $approved, ?string $decisionReason = null): Model
     {
         if (! $actor->canManageDepartment($department)) {
             throw new AuthorizationException('إدارة طلبات إعادة التعيين متاحة لمدير القسم فقط.');
         }
 
+        $decisionReason = filled($decisionReason) ? trim((string) $decisionReason) : null;
+        if ($decisionReason !== null && mb_strlen($decisionReason) > 2000) {
+            throw ValidationException::withMessages(['decision_reason' => 'يجب ألا يتجاوز سبب الرفض 2000 حرف.']);
+        }
+
         $classes = $this->classesFor($department);
         $reassignmentClass = $this->reassignmentClassFor($department);
 
-        return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $actor, $department, $approved): Model {
+        return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $actor, $department, $approved, $decisionReason): Model {
             $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
             $reassignment = $reassignmentClass::query()
                 ->where('request_id', $requestId)
@@ -137,6 +145,7 @@ class RequestService
 
             $previousOwnerId = (int) $request->owner_user_id;
             $reassignment->status = $approved ? 'approved' : 'rejected';
+            $reassignment->decision_reason = $approved ? null : $decisionReason;
             $reassignment->decided_by = $actor->id;
             $reassignment->decided_at = now();
             $reassignment->save();
@@ -160,7 +169,7 @@ class RequestService
                     'status' => $reassignment->status,
                     'decided_by' => $actor->id,
                 ],
-                $reassignment->reason,
+                $approved ? $reassignment->reason : ($decisionReason ?? $reassignment->reason),
             );
 
             if ($approved) {
