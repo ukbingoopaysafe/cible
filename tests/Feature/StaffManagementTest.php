@@ -11,6 +11,7 @@ use App\Services\CustomerService;
 use App\Services\RequestService;
 use App\Services\StaffManagementService;
 use Filament\Actions\Testing\TestAction;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -209,5 +210,115 @@ class StaffManagementTest extends TestCase
             'customer_id' => $customer->id,
             'owner_user_id' => $staff->id,
         ]);
+    }
+
+    public function test_manager_can_deactivate_and_reactivate_employee_and_panel_access_is_revoked(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $staff = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'موظف للتعطيل',
+            'email' => 'offboard@example.test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value],
+        ]);
+        $staff->forceFill(['remember_token' => 'initial-token'])->save();
+
+        $customer = app(CustomerService::class)->create($staff, Department::Rental, [
+            'name' => 'عميل معطل',
+            'phone' => '01012345679',
+            'phone_country' => 'EG',
+        ]);
+        $request = app(RequestService::class)->create($staff, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        try {
+            app(StaffManagementService::class)->setActiveStatus($manager, $staff->id, false);
+            $this->fail('Deactivation must be blocked while open requests are assigned.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('is_active', $exception->errors());
+        }
+
+        $replacement = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'موظف بديل',
+            'email' => 'replacement@example.test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value],
+        ]);
+        app(RequestService::class)->reassignDirectly($manager, Department::Rental, $request->id, $replacement->id, 'تسليم العهدة');
+
+        $deactivated = app(StaffManagementService::class)->setActiveStatus($manager, $staff->id, false);
+        $this->assertFalse($deactivated->is_active);
+        $this->assertNotNull($deactivated->deactivated_at);
+        $this->assertNotSame('initial-token', $deactivated->remember_token);
+        $this->assertFalse($deactivated->canAccessPanel(Filament::getPanel('admin')));
+
+        $reactivated = app(StaffManagementService::class)->setActiveStatus($manager, $staff->id, true);
+        $this->assertTrue($reactivated->is_active);
+        $this->assertNull($reactivated->deactivated_at);
+        $this->assertTrue($reactivated->canAccessPanel(Filament::getPanel('admin')));
+    }
+
+    public function test_manager_cannot_deactivate_self(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+
+        $this->expectException(ValidationException::class);
+
+        app(StaffManagementService::class)->setActiveStatus($manager, $manager->id, false);
+    }
+
+    public function test_email_is_normalized_before_uniqueness_validation_and_password_change_rotates_token(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $staff = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'موظف البريد',
+            'email' => 'Unique.Staff@Example.Test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value],
+        ]);
+        $this->assertSame('unique.staff@example.test', $staff->email);
+        $staff->forceFill(['remember_token' => 'old-remember-token'])->save();
+
+        try {
+            app(StaffManagementService::class)->createEmployee($manager, [
+                'name' => 'مكرر',
+                'email' => '  UNIQUE.STAFF@example.test ',
+                'password' => 'StrongPass123456!',
+                'departments' => [Department::Rental->value],
+            ]);
+            $this->fail('Duplicate normalized email should fail validation cleanly.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('email', $exception->errors());
+        }
+
+        $updated = app(StaffManagementService::class)->updateEmployee($manager, $staff->id, [
+            'name' => 'موظف البريد',
+            'email' => $staff->email,
+            'password' => 'NewStrongPass999!',
+        ]);
+        $this->assertNotSame('old-remember-token', $updated->remember_token);
+        $this->assertTrue($updated->canWorkInDepartment(Department::Rental));
+    }
+
+    public function test_staff_list_page_renders_with_tabs_filters_and_workload_counts(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $staff = app(StaffManagementService::class)->createEmployee($manager, [
+            'name' => 'سارة الإيجار',
+            'email' => 'sara.rental@example.test',
+            'password' => 'StrongPass123456!',
+            'departments' => [Department::Rental->value],
+        ]);
+
+        $this->actingAs($manager);
+
+        Livewire::test(ListStaff::class)
+            ->assertOk()
+            ->assertSee('فريق العمل والصلاحيات')
+            ->assertSee('سارة الإيجار')
+            ->assertSee('طلبات الإيجار المفتوحة');
     }
 }

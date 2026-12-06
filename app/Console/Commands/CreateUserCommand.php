@@ -30,10 +30,10 @@ class CreateUserCommand extends Command
             return self::INVALID;
         }
 
-        $password = (string) $this->secret('كلمة المرور (12 حرفًا على الأقل)');
+        $password = (string) $this->secret('كلمة المرور (6 أحرف على الأقل)');
 
-        if (mb_strlen($password) < 12 || $password !== $this->secret('أعد كتابة كلمة المرور')) {
-            $this->components->error('كلمة المرور غير مطابقة أو أقصر من 12 حرفًا.');
+        if (mb_strlen($password) < 6 || $password !== $this->secret('أعد كتابة كلمة المرور')) {
+            $this->components->error('كلمة المرور غير مطابقة أو أقصر من 6 أحرف.');
 
             return self::INVALID;
         }

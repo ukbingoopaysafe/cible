@@ -24,6 +24,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     /** @use HasFactory<UserFactory> */
     use HasFactory, InteractsWithAppAuthentication, InteractsWithAppAuthenticationRecovery, Notifiable;
 
+    protected $attributes = [
+        'is_active' => true,
+    ];
+
     /**
      * The attributes that are mass assignable.
      *
@@ -36,6 +40,8 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         'password',
         'is_company_manager',
         'can_add_rental_areas',
+        'is_active',
+        'deactivated_at',
     ];
 
     /**
@@ -60,6 +66,8 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'password' => 'hashed',
             'is_company_manager' => 'boolean',
             'can_add_rental_areas' => 'boolean',
+            'is_active' => 'boolean',
+            'deactivated_at' => 'datetime',
         ];
     }
 
@@ -71,6 +79,16 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     public function departmentMemberships(): HasMany
     {
         return $this->hasMany(UserDepartment::class);
+    }
+
+    public function rentalRequests(): HasMany
+    {
+        return $this->hasMany(RentalRequest::class, 'owner_user_id');
+    }
+
+    public function resaleRequests(): HasMany
+    {
+        return $this->hasMany(ResaleRequest::class, 'owner_user_id');
     }
 
     public function canWorkInDepartment(Department $department): bool
@@ -119,6 +137,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function canAccessPanel(Panel $panel): bool
     {
+        if (! $this->is_active) {
+            return false;
+        }
+
         return $this->is_company_manager || $this->departmentMemberships()->exists();
     }
 
