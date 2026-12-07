@@ -308,6 +308,14 @@ class RequestService
             $submitted,
         );
 
+        if (! array_key_exists('contact_party', $submitted)) {
+            if (! empty($data['customer_id']) && empty($data['broker_id'])) {
+                $data['contact_party'] = ContactParty::Customer->value;
+            } elseif (! empty($data['broker_id']) && empty($data['customer_id'])) {
+                $data['contact_party'] = ContactParty::Broker->value;
+            }
+        }
+
         // Clear dependent descriptions only when their selector changes to an incompatible source.
         if (array_key_exists('unit_type', $submitted)
             && $data['unit_type'] !== RequestUnitType::Other->value
@@ -511,7 +519,8 @@ class RequestService
             return $request;
         }
 
-        return DB::transaction(function () use ($request, $attributes, $before, $after, $department, $actor): Model {
+        return DB::transaction(function () use ($classes, $requestId, $attributes, $before, $after, $department, $actor): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
             $request->fill($attributes);
             $request->save();
             $auditEvent = AuditEvent::query()->create([
@@ -722,25 +731,26 @@ class RequestService
     {
         $this->authorizeDepartment($actor, $department);
         $classes = $this->classesFor($department);
-        $request = $classes['request']::query()->findOrFail($requestId);
 
         if (! $classes['customer']::query()->whereKey($customerId)->exists()) {
             throw ValidationException::withMessages(['customer_id' => 'العميل غير موجود في هذا القسم.']);
         }
 
-        if ($request->customer_id && (int) $request->customer_id !== $customerId) {
-            throw ValidationException::withMessages(['customer_id' => 'الطلب مرتبط بالفعل بعميل آخر؛ لا يمكن استبدال العميل.']);
-        }
-        if ((int) $request->customer_id === $customerId && (! $makeContact || $request->contact_party === ContactParty::Customer)) {
-            return $request;
-        }
+        return DB::transaction(function () use ($classes, $requestId, $customerId, $makeContact, $actor, $department): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
 
-        $before = [
-            'customer_id' => $request->customer_id,
-            'contact_party' => $request->contact_party->value,
-        ];
+            if ($request->customer_id && (int) $request->customer_id !== $customerId) {
+                throw ValidationException::withMessages(['customer_id' => 'الطلب مرتبط بالفعل بعميل آخر؛ لا يمكن استبدال العميل.']);
+            }
+            if ((int) $request->customer_id === $customerId && (! $makeContact || $request->contact_party === ContactParty::Customer)) {
+                return $request;
+            }
 
-        return DB::transaction(function () use ($request, $customerId, $makeContact, $before, $actor, $department): Model {
+            $before = [
+                'customer_id' => $request->customer_id,
+                'contact_party' => $request->contact_party->value,
+            ];
+
             $request->customer_id = $customerId;
             if ($makeContact) {
                 $request->contact_party = ContactParty::Customer;
@@ -790,14 +800,15 @@ class RequestService
             'next_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد الوقت الحالي.',
         ])->validate();
         $classes = $this->classesFor($department);
-        $request = $classes['request']::query()->findOrFail($requestId);
 
-        if ($request->status !== RequestStatus::Active) {
-            throw ValidationException::withMessages(['next_follow_up_at' => 'يُحدد موعد المتابعة للطلب النشط فقط.']);
-        }
+        return DB::transaction(function () use ($classes, $requestId, $validated, $department, $actor): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
 
-        $before = $request->next_follow_up_at?->toDateTimeString();
-        DB::transaction(function () use ($request, $validated, $before, $department, $actor): void {
+            if ($request->status !== RequestStatus::Active) {
+                throw ValidationException::withMessages(['next_follow_up_at' => 'يُحدد موعد المتابعة للطلب النشط فقط.']);
+            }
+
+            $before = $request->next_follow_up_at?->toDateTimeString();
             $request->next_follow_up_at = $validated['next_follow_up_at'];
             $request->save();
             app(WorkflowNotificationService::class)->retireRequestFollowUpReminders($request);
@@ -806,9 +817,9 @@ class RequestService
                 ['next_follow_up_at' => $request->next_follow_up_at?->toDateTimeString()],
                 null,
             );
-        });
 
-        return $request;
+            return $request;
+        });
     }
 
     public function changeStage(User $actor, Department $department, int $requestId, string $stage, ?string $notes = null): Model
@@ -820,18 +831,19 @@ class RequestService
             'stage' => ['required', Rule::enum($stageEnum)],
             'notes' => ['nullable', 'string', 'max:10000'],
         ])->validate();
-        $request = $classes['request']::query()->findOrFail($requestId);
 
-        if ($request->status !== RequestStatus::Active) {
-            throw ValidationException::withMessages(['stage' => 'يمكن تغيير مرحلة الطلب النشط فقط.']);
-        }
+        return DB::transaction(function () use ($classes, $requestId, $validated, $department, $actor): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
 
-        $from = $request->stage->value;
-        if ($from === $validated['stage']) {
-            return $request;
-        }
+            if ($request->status !== RequestStatus::Active) {
+                throw ValidationException::withMessages(['stage' => 'يمكن تغيير مرحلة الطلب النشط فقط.']);
+            }
 
-        return DB::transaction(function () use ($request, $validated, $department, $actor, $from): Model {
+            $from = $request->stage->value;
+            if ($from === $validated['stage']) {
+                return $request;
+            }
+
             $request->stage = $validated['stage'];
             $request->save();
             $this->recordStageChange($department, $request, $from, $validated['stage'], $actor, $validated['notes'] ?? null);
@@ -866,13 +878,14 @@ class RequestService
             'resume_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد موعد استئناف الطلب.',
         ])->validate();
         $classes = $this->classesFor($department);
-        $request = $classes['request']::query()->findOrFail($requestId);
 
-        if ($request->status !== RequestStatus::Active) {
-            throw ValidationException::withMessages(['status' => 'يمكن إيقاف الطلب النشط مؤقتًا فقط.']);
-        }
+        return DB::transaction(function () use ($classes, $requestId, $department, $actor, $validated): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
 
-        return DB::transaction(function () use ($request, $department, $actor, $validated): Model {
+            if ($request->status !== RequestStatus::Active) {
+                throw ValidationException::withMessages(['status' => 'يمكن إيقاف الطلب النشط مؤقتًا فقط.']);
+            }
+
             $request->status = RequestStatus::Paused;
             $request->paused_at = now();
             $request->pause_reason = $validated['pause_reason'];
@@ -897,13 +910,14 @@ class RequestService
             'next_follow_up_at.after' => 'يجب أن يكون موعد المتابعة بعد الوقت الحالي.',
         ])->validate();
         $classes = $this->classesFor($department);
-        $request = $classes['request']::query()->findOrFail($requestId);
 
-        if ($request->status !== RequestStatus::Paused) {
-            throw ValidationException::withMessages(['status' => 'يمكن استئناف الطلب المتوقف مؤقتًا فقط.']);
-        }
+        return DB::transaction(function () use ($classes, $requestId, $validated, $department, $actor): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
 
-        return DB::transaction(function () use ($request, $validated, $department, $actor): Model {
+            if ($request->status !== RequestStatus::Paused) {
+                throw ValidationException::withMessages(['status' => 'يمكن استئناف الطلب المتوقف مؤقتًا فقط.']);
+            }
+
             $previousResumeAt = $request->resume_at;
             $request->status = RequestStatus::Active;
             $request->paused_at = null;
@@ -943,16 +957,17 @@ class RequestService
             throw ValidationException::withMessages(['outcome_reason_id' => 'اختر تصنيف إغلاق للطلب غير الناجح.']);
         }
 
-        $request = $classes['request']::query()->findOrFail($requestId);
-        if ($request->status === RequestStatus::Closed) {
-            throw ValidationException::withMessages(['status' => 'الطلب مغلق بالفعل.']);
-        }
         $reassignmentClass = $this->reassignmentClassFor($department);
-        if ($reassignmentClass::query()->where('request_id', $requestId)->where('status', 'pending')->exists()) {
-            throw ValidationException::withMessages(['status' => 'احسم طلب إعادة التعيين المعلق قبل إغلاق الطلب.']);
-        }
 
-        return DB::transaction(function () use ($request, $validated, $department, $actor): Model {
+        return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $validated, $department, $actor): Model {
+            $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
+            if ($request->status === RequestStatus::Closed) {
+                throw ValidationException::withMessages(['status' => 'الطلب مغلق بالفعل.']);
+            }
+            if ($reassignmentClass::query()->where('request_id', $requestId)->where('status', 'pending')->exists()) {
+                throw ValidationException::withMessages(['status' => 'احسم طلب إعادة التعيين المعلق قبل إغلاق الطلب.']);
+            }
+
             $from = $request->status;
             $request->status = RequestStatus::Closed;
             $request->closed_at = now();

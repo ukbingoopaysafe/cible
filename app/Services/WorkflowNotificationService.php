@@ -478,7 +478,11 @@ class WorkflowNotificationService
 
     private function requestFollowUpNeedsProcessing(Model $request, array $managerIds, Carbon $now): bool
     {
-        if (! $request->owner_user_id || ! $this->hasNotification($this->requestDueKey($request), (int) $request->owner_user_id)) {
+        if (! $request->owner_user_id) {
+            return false;
+        }
+
+        if (! $this->hasNotification($this->requestDueKey($request), (int) $request->owner_user_id)) {
             return true;
         }
 

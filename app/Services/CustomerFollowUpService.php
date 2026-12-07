@@ -198,7 +198,9 @@ class CustomerFollowUpService
 
     public function reassignOwner(User $actor, Department $department, int $followUpId, int $ownerUserId): Model
     {
-        $this->authorize($actor, $department);
+        if (! $actor->canManageDepartment($department)) {
+            throw new AuthorizationException('إعادة تعيين متابعة العميل متاحة لمدير القسم فقط.');
+        }
         $profileClass = $department === Department::Rental ? RentalCustomerFollowUp::class : ResaleCustomerFollowUp::class;
         $owner = User::query()->findOrFail($ownerUserId);
         if (! $owner->canWorkInDepartment($department)) {

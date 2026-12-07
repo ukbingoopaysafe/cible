@@ -176,4 +176,24 @@ class CustomerFollowUpCasesTest extends TestCase
 
         return [$manager, $customer, $requests];
     }
+
+    public function test_non_manager_employee_cannot_reassign_customer_follow_up_owner(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $employee->departmentMemberships()->create(['department' => Department::Rental]);
+        $otherEmployee = User::factory()->create(['is_company_manager' => false]);
+        $otherEmployee->departmentMemberships()->create(['department' => Department::Rental]);
+
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل صلاحية المتابعة',
+            'phone' => '01012345779',
+            'phone_country' => 'EG',
+        ]);
+        $followUp = app(CustomerFollowUpService::class)->startForCustomer($manager, Department::Rental, $customer->id);
+
+        $this->expectException(\Illuminate\Auth\Access\AuthorizationException::class);
+
+        app(CustomerFollowUpService::class)->reassignOwner($employee, Department::Rental, $followUp->id, $otherEmployee->id);
+    }
 }

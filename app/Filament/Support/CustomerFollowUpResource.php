@@ -19,6 +19,7 @@ use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Resources\Resource;
+use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
@@ -66,7 +67,7 @@ abstract class CustomerFollowUpResource extends Resource
                     ->orWhereDoesntHave('customer.requests');
             })
             ->when(
-                ! $actor instanceof User,
+                ! $actor instanceof User || ! $actor->canWorkInDepartment(static::department()),
                 fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
             );
 
@@ -94,6 +95,11 @@ abstract class CustomerFollowUpResource extends Resource
 
     public static function getNavigationBadgeColor(): ?string
     {
+        $actor = auth()->user();
+        if (! $actor instanceof User || ! $actor->canWorkInDepartment(static::department())) {
+            return null;
+        }
+
         $overdueCount = static::getEloquentQuery()
             ->whereNotNull('category')
             ->where('next_follow_up_at', '<', now())
@@ -331,10 +337,14 @@ abstract class CustomerFollowUpResource extends Resource
                             ->rule('after:now')
                             ->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                     ])
-                    ->action(function (Model $record, array $data): void {
+                    ->action(function (Model $record, array $data, Schema $schema): void {
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
-                        app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), (int) $record->customer_id, (int) $record->getKey(), $data);
+                        FilamentValidationHandler::run(
+                            fn () => app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), (int) $record->customer_id, (int) $record->getKey(), $data),
+                            $schema,
+                            'تعذر تسجيل التواصل',
+                        );
                     })
                     ->successNotificationTitle('تم تسجيل التواصل وتحديث موعد المتابعة'),
 
@@ -365,14 +375,18 @@ abstract class CustomerFollowUpResource extends Resource
                         ])
                         ->visible(fn (Model $record): bool => $record->category instanceof CustomerFollowUpCategory
                             && (auth()->user()?->canManageDepartment(static::department()) ?? false))
-                        ->action(function (Model $record, array $data): void {
+                        ->action(function (Model $record, array $data, Schema $schema): void {
                             $actor = auth()->user();
                             abort_unless($actor instanceof User, 403);
-                            app(\App\Services\CustomerFollowUpService::class)->reassignOwner(
-                                $actor,
-                                static::department(),
-                                (int) $record->getKey(),
-                                (int) $data['owner_user_id'],
+                            FilamentValidationHandler::run(
+                                fn () => app(\App\Services\CustomerFollowUpService::class)->reassignOwner(
+                                    $actor,
+                                    static::department(),
+                                    (int) $record->getKey(),
+                                    (int) $data['owner_user_id'],
+                                ),
+                                $schema,
+                                'تعذر تغيير المسؤول',
                             );
                         })
                         ->successNotificationTitle('تم تحديث المسؤول'),
@@ -402,10 +416,14 @@ abstract class CustomerFollowUpResource extends Resource
                     ->required()
                     ->searchable(),
             ])
-            ->action(function (array $data): void {
+            ->action(function (array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(CustomerFollowUpService::class)->startForCustomer($actor, static::department(), (int) $data['customer_id']);
+                FilamentValidationHandler::run(
+                    fn () => app(CustomerFollowUpService::class)->startForCustomer($actor, static::department(), (int) $data['customer_id']),
+                    $schema,
+                    'تعذر بدء المتابعة',
+                );
             })
             ->successNotificationTitle('تم بدء سجل المتابعة بنجاح');
     }

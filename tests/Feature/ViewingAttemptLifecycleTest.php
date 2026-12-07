@@ -53,6 +53,21 @@ class ViewingAttemptLifecycleTest extends TestCase
         ]);
     }
 
+    public function test_viewing_result_cannot_be_recorded_before_scheduling_a_date(): void
+    {
+        [$manager, $request, $service] = $this->rentalContext();
+        $viewing = $service->scheduleViewing($manager, Department::Rental, $request->id, []);
+
+        $this->assertSame(ViewingAppointmentStatus::PendingSchedule, $viewing->appointment_status);
+
+        try {
+            $service->recordViewingResult($manager, Department::Rental, $viewing->id, ['result' => 'awaiting_customer_reply']);
+            $this->fail('A pending-schedule viewing without a scheduled date cannot receive a result.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('viewing_id', $exception->errors());
+        }
+    }
+
     public function test_postponement_preserves_the_old_attempt_and_creates_a_linked_attempt(): void
     {
         [$manager, $request, $service] = $this->rentalContext();

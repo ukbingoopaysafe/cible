@@ -493,6 +493,7 @@ abstract class SectionRequestResource extends Resource
                 static::changeRecommendationStatusAction(),
                 static::scheduleViewingAction(),
                 static::setViewingScheduleAction(),
+                static::completeViewingAction(),
                 static::postponeViewingAction(),
                 static::cancelViewingAction(),
                 static::recordViewingResultAction(),
@@ -553,15 +554,19 @@ abstract class SectionRequestResource extends Resource
                 Toggle::make('make_contact')->label('تعيين كجهة اتصال رئيسية'),
             ])
             ->visible(fn (Model $record): bool => blank($record->customer_id))
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->linkCustomer(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    (int) $data['customer_id'],
-                    (bool) ($data['make_contact'] ?? false),
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->linkCustomer(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        (int) $data['customer_id'],
+                        (bool) ($data['make_contact'] ?? false),
+                    ),
+                    $schema,
+                    'تعذر ربط العميل بالطلب',
                 );
                 $record->refresh();
             })
@@ -584,10 +589,14 @@ abstract class SectionRequestResource extends Resource
                 Select::make('currency')->label('العملة')->options(['EGP' => 'جنيه مصري', 'USD' => 'دولار أمريكي'])->default('EGP')->required(),
                 Textarea::make('notes')->label('ملاحظات الترشيح')->rows(3)->maxLength(10000),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RecommendationService::class)->createRecommendation($actor, static::department(), (int) $record->getKey(), $data);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->createRecommendation($actor, static::department(), (int) $record->getKey(), $data),
+                    $schema,
+                    'تعذر إضافة الترشيح',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تمت إضافة الترشيح');
@@ -603,12 +612,16 @@ abstract class SectionRequestResource extends Resource
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable()->required(),
                 Select::make('status')->label('الحالة')->options(['proposed' => 'مقترحة', 'shared' => 'أُرسلت للعميل', 'selected' => 'اختارها العميل', 'rejected' => 'رفضها العميل', 'withdrawn' => 'سُحبت'])->required(),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 $recommendationClass = static::department() === Department::Rental ? RentalRecommendation::class : ResaleRecommendation::class;
                 abort_unless($recommendationClass::query()->whereKey($data['recommendation_id'])->where('request_id', $record->getKey())->exists(), 404);
-                app(RecommendationService::class)->updateRecommendationStatus($actor, static::department(), (int) $data['recommendation_id'], $data['status']);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->updateRecommendationStatus($actor, static::department(), (int) $data['recommendation_id'], $data['status']),
+                    $schema,
+                    'تعذر تحديث حالة الترشيح',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تحديث حالة الترشيح');
@@ -721,11 +734,15 @@ abstract class SectionRequestResource extends Resource
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['scheduled']))->searchable()->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->where('appointment_status', 'scheduled')->exists())
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
                 abort_unless(static::viewingBelongsToRequest($record, (int) $data['viewing_id']), 404);
-                app(RecommendationService::class)->completeViewing($actor, static::department(), (int) $data['viewing_id']);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->completeViewing($actor, static::department(), (int) $data['viewing_id']),
+                    $schema,
+                    'تعذر تأكيد إتمام المعاينة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تسجيل إتمام المعاينة');
@@ -874,10 +891,14 @@ abstract class SectionRequestResource extends Resource
                 Textarea::make('notes')->label('ملاحظات')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->changeStage($actor, static::department(), (int) $record->getKey(), $data['stage'], $data['notes'] ?? null);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->changeStage($actor, static::department(), (int) $record->getKey(), $data['stage'], $data['notes'] ?? null),
+                    $schema,
+                    'تعذر تحديث مرحلة الطلب',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم تحديث مرحلة الطلب');
@@ -953,14 +974,18 @@ abstract class SectionRequestResource extends Resource
                     ->rows(2)
                     ->maxLength(10000),
             ])
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(ContactActivityService::class)->record(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    $data,
+                FilamentValidationHandler::run(
+                    fn () => app(ContactActivityService::class)->record(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        $data,
+                    ),
+                    $schema,
+                    'تعذر تسجيل التواصل',
                 );
                 $record->refresh();
             })
@@ -1043,15 +1068,19 @@ abstract class SectionRequestResource extends Resource
                     && $record->status !== RequestStatus::Closed
                     && (int) ($record->pending_reassignment_count ?? 0) === 0;
             })
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->reassignDirectly(
-                    $actor,
-                    static::department(),
-                    (int) $record->getKey(),
-                    (int) $data['target_user_id'],
-                    $data['reason'],
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->reassignDirectly(
+                        $actor,
+                        static::department(),
+                        (int) $record->getKey(),
+                        (int) $data['target_user_id'],
+                        $data['reason'],
+                    ),
+                    $schema,
+                    'تعذر إعادة تعيين مسؤول الطلب',
                 );
                 $record->refresh();
             })
@@ -1076,10 +1105,13 @@ abstract class SectionRequestResource extends Resource
                     && $pending !== null
                     && (int) $pending->requested_by === (int) $actor->id;
             })
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->cancelReassignment($actor, static::department(), (int) $record->getKey());
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->cancelReassignment($actor, static::department(), (int) $record->getKey()),
+                    errorTitle: 'تعذر إلغاء طلب تغيير المسؤول',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم إلغاء طلب إعادة التعيين');
@@ -1269,10 +1301,14 @@ abstract class SectionRequestResource extends Resource
                 Textarea::make('outcome_notes')->label('ملاحظات إضافية')->rows(2),
             ])
             ->visible(fn (Model $record): bool => $record->status !== RequestStatus::Closed)
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(RequestService::class)->close($actor, static::department(), (int) $record->getKey(), $data);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->close($actor, static::department(), (int) $record->getKey(), $data),
+                    $schema,
+                    'تعذر إغلاق الطلب',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم إغلاق الطلب');
@@ -1324,10 +1360,14 @@ abstract class SectionRequestResource extends Resource
                     && $record->outcome === RequestOutcome::Successful
                     && ! $dealClass::query()->where('request_id', $record->getKey())->exists();
             })
-            ->action(function (Model $record, array $data): void {
+            ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                app(DealService::class)->createFromRequest($actor, static::department(), (int) $record->getKey(), $data);
+                FilamentValidationHandler::run(
+                    fn () => app(DealService::class)->createFromRequest($actor, static::department(), (int) $record->getKey(), $data),
+                    $schema,
+                    'تعذر إنشاء الصفقة',
+                );
                 $record->refresh();
             })
             ->successNotificationTitle('تم إنشاء الصفقة وربطها بالطلب');
