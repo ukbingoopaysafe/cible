@@ -22,13 +22,16 @@
                         </div>
 
                         @if (filled($number))
+                            @php($isValidWhatsApp = is_string($number) && preg_match('/^\+[1-9]\d{7,14}$/', $number) === 1)
                             <div class="flex items-center gap-4" dir="ltr">
                                 <a class="font-mono text-sm text-primary-600 hover:underline dark:text-primary-400" href="tel:{{ $number }}">
                                     {{ $number }}
                                 </a>
-                                <a class="text-sm text-success-600 hover:underline dark:text-success-400" href="https://wa.me/{{ substr($number, 1) }}" target="_blank" rel="noopener noreferrer">
-                                    WhatsApp
-                                </a>
+                                @if ($isValidWhatsApp)
+                                    <a class="text-sm text-success-600 hover:underline dark:text-success-400" href="https://wa.me/{{ substr($number, 1) }}" target="_blank" rel="noopener noreferrer">
+                                        WhatsApp
+                                    </a>
+                                @endif
                             </div>
                         @endif
                     </div>

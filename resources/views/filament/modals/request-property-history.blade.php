@@ -1,7 +1,7 @@
 <div class="space-y-6 text-sm">
     <section>
         <h3 class="mb-3 text-base font-semibold">الترشيحات المسجلة</h3>
-        @forelse ($record->recommendations()->with('inspections')->latest()->get() as $recommendation)
+        @forelse ($record->recommendations()->with('inspections.linkedBroker')->latest()->get() as $recommendation)
             <article class="mb-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <strong>{{ $recommendation->unit_code ?: 'وحدة دون كود' }} — {{ $recommendation->unit_type ?: 'النوع غير محدد' }}</strong>
@@ -12,7 +12,7 @@
                 <p class="mt-2 text-gray-600 dark:text-gray-300">
                     {{ $recommendation->location_description ?: 'لا يوجد وصف للموقع' }}
                     @if ($recommendation->unit_area) · {{ number_format((float) $recommendation->unit_area, 2) }} م² @endif
-                    @if ($recommendation->asking_price) · {{ number_format((float) $recommendation->asking_price, 2) }} {{ $recommendation->currency }} @endif
+                    @if ($recommendation->asking_price) · <bdi dir="ltr" class="bidi-isolate">{{ number_format((float) $recommendation->asking_price, 2) }} {{ $recommendation->currency }}</bdi> @endif
                     @if ($recommendation->listing_code) · Listing {{ $recommendation->listing_code }} @endif
                 </p>
                 @if ($recommendation->notes)<p class="mt-2 whitespace-pre-line">{{ $recommendation->notes }}</p>@endif
@@ -35,11 +35,11 @@
                         @endforeach
                     </div>
                 @else
-                    <p class="mt-3 text-warning-600">لم يُسجل فحص الشقة بعد.</p>
+                    <p class="mt-3 text-warning-600 dark:text-warning-400">لم يُسجل فحص الشقة بعد.</p>
                 @endif
             </article>
         @empty
-            <p class="text-gray-500">لا توجد ترشيحات مسجلة لهذا الطلب.</p>
+            <p class="text-gray-500 dark:text-gray-400">لا توجد ترشيحات مسجلة لهذا الطلب.</p>
         @endforelse
 
         @php

@@ -111,6 +111,9 @@ abstract class CustomerFollowUpResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->searchPlaceholder('بحث بالعميل أو المالك...')
+            ->filtersFormMaxHeight('24rem')
+            ->columnManagerMaxHeight('24rem')
             ->headerActions(
                 (static::fixedCategoryFilter() === null || static::fixedCategoryFilter() === CustomerFollowUpCategory::LegacyWithoutRequest->value)
                     ? [self::startCustomerFollowUpHeaderAction()]
@@ -140,7 +143,7 @@ abstract class CustomerFollowUpResource extends Resource
                     ->color(fn (Model $record): string => static::isHistoryOnlyRecord($record)
                         ? 'gray'
                         : static::categoryDisplayColor($record))
-                    ->sortable(),
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderByRaw("next_follow_up_at IS NULL ASC, next_follow_up_at {$direction}")),
 
                 TextColumn::make('request_code')
                     ->label('الطلب المرتبط')
@@ -179,7 +182,7 @@ abstract class CustomerFollowUpResource extends Resource
                     ->label('التواصل')
                     ->badge()
                     ->color('info')
-                    ->sortable(),
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderByRaw("next_follow_up_at IS NULL ASC, next_follow_up_at {$direction}")),
 
                 TextColumn::make('next_follow_up_at')
                     ->label('المتابعة / التاريخ المحفوظ')
@@ -219,7 +222,7 @@ abstract class CustomerFollowUpResource extends Resource
 
                         return 'success';
                     })
-                    ->sortable(),
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderByRaw("next_follow_up_at IS NULL ASC, next_follow_up_at {$direction}")),
 
                 TextColumn::make('created_at')
                     ->label('تاريخ البدء')
@@ -299,6 +302,8 @@ abstract class CustomerFollowUpResource extends Resource
                     ->color('primary')
                     ->iconButton()
                     ->tooltip('تسجيل تواصل')
+                    ->modalHeading(fn (Model $record): string => "تسجيل تواصل: {$record->customer?->name}")
+                    ->modalSubmitActionLabel('تسجيل التواصل')
                     ->visible(fn (Model $record): bool => $record->category instanceof CustomerFollowUpCategory)
                     ->schema([
                         Select::make('deal_id')
@@ -356,12 +361,14 @@ abstract class CustomerFollowUpResource extends Resource
                         ->modalSubmitAction(false)
                         ->modalCancelActionLabel('إغلاق')
                         ->modalContent(fn (Model $record) => view('filament.modals.customer-follow-up-history', [
-                            'customerFollowUp' => $record->load(['owner', 'request', 'deal', 'activities.actor', 'activities.deal']),
+                            'customerFollowUp' => $record,
                         ])),
 
                     Action::make('reassignOwner')
                         ->label('تغيير المسؤول')
                         ->icon('heroicon-o-user-plus')
+                        ->modalHeading(fn (Model $record): string => "تغيير مسؤول المتابعة: {$record->customer?->name}")
+                        ->modalSubmitActionLabel('حفظ المسؤول الجديد')
                         ->schema([
                             Select::make('owner_user_id')
                                 ->label('المسؤول الجديد')
@@ -400,6 +407,8 @@ abstract class CustomerFollowUpResource extends Resource
         return Action::make('startCustomerFollowUp')
             ->label('بدء متابعة العميل')
             ->icon('heroicon-o-plus-circle')
+            ->modalHeading('بدء سجل متابعة لعميل قديم')
+            ->modalSubmitActionLabel('بدء المتابعة')
             ->schema([
                 Select::make('customer_id')
                     ->label('العميل')

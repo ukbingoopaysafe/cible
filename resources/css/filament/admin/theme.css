@@ -2720,6 +2720,10 @@ td.record-code-cell {
     font-weight: 600 !important;
 }
 
+.dark .fi-fo-date-time-picker-calendar-header-day {
+    color: #9ca3af !important;
+}
+
 .fi-fo-date-time-picker-calendar-day {
     display: grid;
     min-height: 1.75rem;
@@ -2733,6 +2737,10 @@ td.record-code-cell {
     color: #6b512e !important;
     box-shadow: inset 0 0 0 1px #c4a369;
     font-weight: 700;
+}
+
+.dark .fi-fo-date-time-picker-calendar-day-today:not(.fi-selected):not(.fi-disabled) {
+    color: #dfc694 !important;
 }
 
 .fi-fo-date-time-picker-calendar-day.fi-selected {

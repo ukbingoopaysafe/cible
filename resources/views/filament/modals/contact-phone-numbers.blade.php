@@ -11,13 +11,16 @@
                     <span class="text-xs text-gray-500 dark:text-gray-400">{{ \App\Support\PhoneCountries::display($phone->phone_country) }}</span>
                 </div>
 
+                @php($isValidWhatsApp = is_string($phone->phone_e164) && preg_match('/^\+[1-9]\d{7,14}$/', $phone->phone_e164) === 1)
                 <div class="flex items-center gap-4" dir="ltr">
                     <a class="font-mono text-sm text-primary-600 hover:underline dark:text-primary-400" href="tel:{{ $phone->phone_e164 }}">
                         {{ $phone->phone_e164 }}
                     </a>
-                    <a class="text-sm text-success-600 hover:underline dark:text-success-400" href="https://wa.me/{{ substr($phone->phone_e164, 1) }}" target="_blank" rel="noopener noreferrer">
-                        WhatsApp
-                    </a>
+                    @if ($isValidWhatsApp)
+                        <a class="text-sm text-success-600 hover:underline dark:text-success-400" href="https://wa.me/{{ substr($phone->phone_e164, 1) }}" target="_blank" rel="noopener noreferrer">
+                            WhatsApp
+                        </a>
+                    @endif
                 </div>
             </div>
         @endforeach

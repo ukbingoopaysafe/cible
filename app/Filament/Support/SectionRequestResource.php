@@ -89,8 +89,15 @@ abstract class SectionRequestResource extends Resource
         }
 
         return $query->with(['customer.phoneNumbers', 'broker.phoneNumbers', 'area', 'owner', 'leadSource', 'closeReason', 'deal.commissions'])
+            ->with(['reassignments' => fn ($relationQuery) => $relationQuery->where('status', 'pending')])
             ->withCount('activities')
-            ->withCount(['recommendations', 'viewings'])
+            ->withCount([
+                'recommendations',
+                'viewings',
+                'viewings as pending_or_scheduled_viewings_count' => fn (Builder $relationQuery): Builder => $relationQuery->whereIn('appointment_status', ['pending_schedule', 'scheduled']),
+                'viewings as scheduled_viewings_count' => fn (Builder $relationQuery): Builder => $relationQuery->where('appointment_status', 'scheduled'),
+                'viewings as resultable_viewings_count' => fn (Builder $relationQuery): Builder => $relationQuery->whereIn('appointment_status', ['pending_schedule', 'scheduled', 'completed']),
+            ])
             ->withCount(['reassignments as pending_reassignment_count' => fn (Builder $relationQuery) => $relationQuery->where('status', 'pending')]);
     }
 
@@ -344,7 +351,7 @@ abstract class SectionRequestResource extends Resource
                     ->color(fn (Model $record): string => static::getFollowUpColor($record))
                     ->icon(fn (Model $record): ?string => static::getFollowUpIcon($record))
                     ->tooltip(fn (Model $record): ?string => static::getFollowUpTooltip($record))
-                    ->sortable()
+                    ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderByRaw("next_follow_up_at IS NULL ASC, next_follow_up_at {$direction}"))
                     ->toggleable(),
                 TextColumn::make('activities_count')->label('التواصل')->sortable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('recommendations_count')->label('الترشيحات')->sortable()->toggleable(isToggledHiddenByDefault: true),
@@ -607,7 +614,7 @@ abstract class SectionRequestResource extends Resource
         return Action::make('changeRecommendationStatus')
             ->label('تحديث حالة ترشيح')
             ->icon('heroicon-o-arrow-path')
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->recommendations()->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->recommendations_count ?? 0) > 0)
             ->schema([
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable()->required(),
                 Select::make('status')->label('الحالة')->options(['proposed' => 'مقترحة', 'shared' => 'أُرسلت للعميل', 'selected' => 'اختارها العميل', 'rejected' => 'رفضها العميل', 'withdrawn' => 'سُحبت'])->required(),
@@ -710,7 +717,7 @@ abstract class SectionRequestResource extends Resource
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
                 DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])->required(),
             ])
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->pending_or_scheduled_viewings_count ?? 0) > 0)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -733,7 +740,7 @@ abstract class SectionRequestResource extends Resource
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['scheduled']))->searchable()->required(),
             ])
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->where('appointment_status', 'scheduled')->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->scheduled_viewings_count ?? 0) > 0)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -758,7 +765,7 @@ abstract class SectionRequestResource extends Resource
                 DateTimePicker::make('scheduled_at')->label('الموعد الجديد (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now'])->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني (اختياري)')->maxLength(160),
             ])
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->pending_or_scheduled_viewings_count ?? 0) > 0)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -782,7 +789,7 @@ abstract class SectionRequestResource extends Resource
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
                 Textarea::make('cancellation_reason')->label('سبب الإلغاء')->rows(3)->required()->maxLength(10000),
             ])
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled'])->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->pending_or_scheduled_viewings_count ?? 0) > 0)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -802,7 +809,7 @@ abstract class SectionRequestResource extends Resource
         return Action::make('recordViewingResult')
             ->label('تسجيل نتيجة معاينة')
             ->icon('heroicon-o-chat-bubble-left-right')
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && $record->viewings()->whereIn('appointment_status', ['pending_schedule', 'scheduled', 'completed'])->exists())
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->resultable_viewings_count ?? 0) > 0)
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled', 'completed']))->searchable()->required(),
                 Select::make('result')->label('النتيجة')->options(static::department() === Department::Rental
@@ -1097,12 +1104,18 @@ abstract class SectionRequestResource extends Resource
             ->modalDescription('سيُلغى الطلب المعلق ويظل المسؤول الحالي كما هو.')
             ->visible(function (Model $record): bool {
                 $actor = auth()->user();
-                $pending = self::pendingReassignment((int) $record->getKey());
+                if (! $actor instanceof User
+                    || ! $actor->canWorkInDepartment(static::department())
+                    || $actor->canManageDepartment(static::department())
+                    || (int) ($record->pending_reassignment_count ?? 0) === 0) {
+                    return false;
+                }
 
-                return $actor instanceof User
-                    && $actor->canWorkInDepartment(static::department())
-                    && ! $actor->canManageDepartment(static::department())
-                    && $pending !== null
+                $pending = $record->relationLoaded('reassignments')
+                    ? $record->reassignments->first()
+                    : self::pendingReassignment((int) $record->getKey());
+
+                return $pending !== null
                     && (int) $pending->requested_by === (int) $actor->id;
             })
             ->action(function (Model $record): void {
@@ -1351,15 +1364,9 @@ abstract class SectionRequestResource extends Resource
                 ])->columns(2)->defaultItems(0)->maxItems(20),
                 Textarea::make('notes')->label('ملاحظات الصفقة')->rows(3),
             ])
-            ->visible(function (Model $record): bool {
-                $dealClass = static::department() === Department::Rental
-                    ? RentalDeal::class
-                    : ResaleDeal::class;
-
-                return $record->status === RequestStatus::Closed
-                    && $record->outcome === RequestOutcome::Successful
-                    && ! $dealClass::query()->where('request_id', $record->getKey())->exists();
-            })
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Closed
+                && $record->outcome === RequestOutcome::Successful
+                && $record->deal === null)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -1378,6 +1385,9 @@ abstract class SectionRequestResource extends Resource
         return Action::make('viewDeal')
             ->label('عرض الصفقة')
             ->icon('heroicon-o-eye')
+            ->modalHeading('تفاصيل الصفقة')
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('إغلاق')
             ->schema([
                 Placeholder::make('deal_date')->label('تاريخ الصفقة')->content(fn (Model $record) => $record->deal?->deal_date
                     ? app(DateTimePresenter::class)->bidi(app(DateTimePresenter::class)->formatDate($record->deal->deal_date))
