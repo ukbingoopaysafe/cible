@@ -116,5 +116,12 @@ class ReassignmentWorkflowTest extends TestCase
             ->assertDontSee('عميل مراجعة النقل')
             ->set('statusFilter', 'pending')
             ->assertSee('عميل مراجعة النقل');
+
+        app(RequestService::class)->cancelReassignment($requester, Department::Rental, $request->id);
+
+        Livewire::test(ReassignmentApprovalsWidget::class)
+            ->set('statusFilter', 'cancelled')
+            ->assertSee('عميل مراجعة النقل')
+            ->assertSee('ملغى');
     }
 }
