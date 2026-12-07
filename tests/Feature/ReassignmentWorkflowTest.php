@@ -97,6 +97,10 @@ class ReassignmentWorkflowTest extends TestCase
 
         $this->actingAs($manager);
 
+        $this->get('/admin')
+            ->assertOk()
+            ->assertDontSee('طلبات تغيير المسؤول');
+
         Livewire::test(ListContactChangeRequests::class)
             ->assertOk();
 

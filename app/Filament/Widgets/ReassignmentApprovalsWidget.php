@@ -31,6 +31,8 @@ class ReassignmentApprovalsWidget extends Widget implements HasActions, HasSchem
 
     protected string $view = 'filament.widgets.reassignment-approvals-widget';
 
+    protected static bool $isDiscovered = false;
+
     protected int|string|array $columnSpan = 'full';
 
     public string $statusFilter = 'pending';
