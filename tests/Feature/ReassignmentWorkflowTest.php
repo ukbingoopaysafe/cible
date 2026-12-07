@@ -102,8 +102,13 @@ class ReassignmentWorkflowTest extends TestCase
 
         Livewire::test(ReassignmentApprovalsWidget::class)
             ->assertOk()
+            ->assertSeeHtml('pending')
             ->assertSee('عميل مراجعة النقل')
             ->assertSee('موظف حالي')
-            ->assertSee('موظف مقترح');
+            ->assertSee('موظف مقترح')
+            ->set('statusFilter', 'approved')
+            ->assertDontSee('عميل مراجعة النقل')
+            ->set('statusFilter', 'pending')
+            ->assertSee('عميل مراجعة النقل');
     }
 }

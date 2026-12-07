@@ -56,18 +56,18 @@ class ReassignmentApprovalsWidget extends Widget implements HasActions, HasSchem
                     ->tabPanels(false)
                     ->contained(false)
                     ->tabs([
-                        Tab::make('pending')
-                            ->label('معلقة')
+                        Tab::make('معلقة')
+                            ->key('pending')
                             ->badge(fn (): int => $this->pendingCount)
                             ->badgeColor('warning'),
-                        Tab::make('approved')
-                            ->label('معتمدة'),
-                        Tab::make('rejected')
-                            ->label('مرفوضة'),
-                        Tab::make('cancelled')
-                            ->label('ملغاة'),
-                        Tab::make('all')
-                            ->label('الكل'),
+                        Tab::make('معتمدة')
+                            ->key('approved'),
+                        Tab::make('مرفوضة')
+                            ->key('rejected'),
+                        Tab::make('ملغاة')
+                            ->key('cancelled'),
+                        Tab::make('الكل')
+                            ->key('all'),
                     ]),
             ]);
     }
