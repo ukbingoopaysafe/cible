@@ -587,7 +587,7 @@ abstract class SectionRequestResource extends Resource
             ->label('إضافة ترشيح')
             ->icon('heroicon-o-home-modern')
             ->modalHeading('إضافة ترشيح وحدة')
-            ->modalDescription('أدخل كود الوحدة أو نوعها أو وصف الموقع للتعرف عليها. يولّد النظام كودًا مرجعيًا موحدًا تلقائيًا.')
+            ->modalDescription('أدخل كود الإعلان أو نوع الوحدة أو وصف الموقع للتعرف عليها. يولّد النظام كود الوحدة المرجعي تلقائيًا عند الحفظ.')
             ->modalSubmitActionLabel('إضافة الترشيح')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema(static::recommendationFields())
@@ -623,7 +623,7 @@ abstract class SectionRequestResource extends Resource
 
                 return [
                     'recommendation_id' => $first->getKey(),
-                    'unit_code' => $first->unit_code,
+                    'generated_unit_code' => RecordCode::recommendation(static::department(), $first->getKey()),
                     'listing_code' => $first->listing_code,
                     'unit_type' => $first->unit_type,
                     'unit_area' => $first->unit_area,
@@ -649,7 +649,7 @@ abstract class SectionRequestResource extends Resource
                             return;
                         }
 
-                        $set('unit_code', $recommendation->unit_code);
+                        $set('generated_unit_code', RecordCode::recommendation(static::department(), $recommendation->getKey()));
                         $set('listing_code', $recommendation->listing_code);
                         $set('unit_type', $recommendation->unit_type);
                         $set('unit_area', $recommendation->unit_area);
@@ -965,11 +965,11 @@ abstract class SectionRequestResource extends Resource
     private static function recommendationFields(): array
     {
         return [
-            TextInput::make('unit_code')
-                ->label('كود الوحدة (داخلي / المشروع)')
-                ->placeholder('مثال: A-12')
-                ->helperText('الكود الداخلي أو كود المشروع إن وجد. يضاف بجانب الكود المرجعي التلقائي.')
-                ->maxLength(100),
+            TextInput::make('generated_unit_code')
+                ->label('كود الوحدة المرجعي')
+                ->default(fn (): string => static::nextRecommendationCode())
+                ->disabled()
+                ->dehydrated(false),
             TextInput::make('listing_code')
                 ->label('كود الإعلان (Listing)')
                 ->numeric()
@@ -1030,6 +1030,18 @@ abstract class SectionRequestResource extends Resource
         ]);
 
         return $parts !== [] ? implode(' — ', $parts) : 'وحدة مرشحة';
+    }
+
+    private static function nextRecommendationCode(): string
+    {
+        $modelClass = static::department() === Department::Rental
+            ? RentalRecommendation::class
+            : ResaleRecommendation::class;
+
+        return (string) RecordCode::recommendation(
+            static::department(),
+            ((int) $modelClass::query()->max('id')) + 1,
+        );
     }
 
     public static function changeStageAction(): Action

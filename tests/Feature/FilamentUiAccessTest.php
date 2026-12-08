@@ -373,7 +373,7 @@ class FilamentUiAccessTest extends TestCase
         $page = Livewire::actingAs($manager)->test(ListRentalRequests::class);
 
         $page->callAction(TestAction::make('createRecommendation')->table($request), [
-            'unit_code' => 'UNIT-UI-101',
+            'listing_code' => '10101',
             'unit_type' => 'شقة',
             'unit_area' => 120,
             'location_description' => 'التجمع الخامس',
@@ -445,7 +445,7 @@ class FilamentUiAccessTest extends TestCase
         $page = Livewire::actingAs($manager)->test(ListResaleRequests::class);
 
         $page->callAction(TestAction::make('createRecommendation')->table($request), [
-            'unit_code' => 'RESALE-UI-101',
+            'listing_code' => '20202',
             'unit_type' => 'شقة',
             'unit_area' => 120,
             'location_description' => 'مدينة نصر',

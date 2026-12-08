@@ -61,6 +61,10 @@ class RecommendationService
             $before = [];
             $after = [];
             foreach (['unit_code', 'listing_code', 'unit_type', 'unit_area', 'location_description', 'asking_price', 'currency', 'notes'] as $field) {
+                if (! array_key_exists($field, $validated)) {
+                    continue;
+                }
+
                 $current = $recommendation->getAttribute($field);
                 $incoming = $validated[$field] ?? null;
 
@@ -508,7 +512,7 @@ class RecommendationService
             && blank($validated['listing_code'] ?? null)
             && blank($validated['unit_type'] ?? null)
             && blank($validated['location_description'] ?? null)) {
-            throw ValidationException::withMessages(['unit_code' => 'أدخل كودًا أو نوعًا أو وصف موقع واحدًا على الأقل للتعرف على الوحدة.']);
+            throw ValidationException::withMessages(['listing_code' => 'أدخل كود الإعلان أو نوع الوحدة أو وصف الموقع للتعرف على الوحدة.']);
         }
 
         return $validated;

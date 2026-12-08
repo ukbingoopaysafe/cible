@@ -382,8 +382,7 @@ class RecommendationWorkflowTest extends TestCase
             ->assertSee('الترشيحات والمعاينات')
             ->callAction('editRecommendation', [
                 'recommendation_id' => $second->id,
-                'unit_code' => 'V-23',
-                'listing_code' => '2002',
+                'listing_code' => '2003',
                 'unit_type' => 'فيلا',
                 'asking_price' => 26000,
                 'currency' => 'EGP',
@@ -392,7 +391,9 @@ class RecommendationWorkflowTest extends TestCase
 
         $this->assertDatabaseHas('rental_recommendations', [
             'id' => $second->id,
-            'unit_code' => 'V-23',
+            'unit_code' => 'V-22',
+            'listing_code' => '2003',
+            'asking_price' => 26000,
         ]);
     }
 }
