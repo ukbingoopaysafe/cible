@@ -30,6 +30,9 @@ abstract class ViewSectionRequest extends ViewRecord
 
         return [
             $resource::recordContactAction(),
+            $resource::viewPropertyHistoryAction('headerViewPropertyHistory')
+                ->label('الترشيحات والمعاينات')
+                ->color('gray'),
             $resource::getRequestActionsGroup(),
         ];
     }

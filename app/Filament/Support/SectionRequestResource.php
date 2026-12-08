@@ -497,6 +497,7 @@ abstract class SectionRequestResource extends Resource
 
             'recommendations' => ActionGroup::make([
                 static::createRecommendationAction(),
+                static::editRecommendationAction(),
                 static::changeRecommendationStatusAction(),
                 static::scheduleViewingAction(),
                 static::setViewingScheduleAction(),
@@ -585,17 +586,11 @@ abstract class SectionRequestResource extends Resource
         return Action::make('createRecommendation')
             ->label('إضافة ترشيح')
             ->icon('heroicon-o-home-modern')
+            ->modalHeading('إضافة ترشيح وحدة')
+            ->modalDescription('أدخل كود الوحدة أو نوعها أو وصف الموقع للتعرف عليها. يولّد النظام كودًا مرجعيًا موحدًا تلقائيًا.')
+            ->modalSubmitActionLabel('إضافة الترشيح')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
-            ->schema([
-                TextInput::make('unit_code')->label('كود الوحدة')->maxLength(100),
-                TextInput::make('listing_code')->label('كود القائمة (Listing)')->numeric()->maxLength(30),
-                TextInput::make('unit_type')->label('نوع الوحدة')->maxLength(80),
-                TextInput::make('unit_area')->label('المساحة (م²)')->numeric()->minValue(0.01),
-                Textarea::make('location_description')->label('وصف الموقع')->rows(2)->maxLength(10000),
-                TextInput::make('asking_price')->label('السعر المعروض')->numeric()->minValue(0),
-                Select::make('currency')->label('العملة')->options(['EGP' => 'جنيه مصري', 'USD' => 'دولار أمريكي'])->default('EGP')->required(),
-                Textarea::make('notes')->label('ملاحظات الترشيح')->rows(3)->maxLength(10000),
-            ])
+            ->schema(static::recommendationFields())
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -609,6 +604,78 @@ abstract class SectionRequestResource extends Resource
             ->successNotificationTitle('تمت إضافة الترشيح');
     }
 
+    public static function editRecommendationAction(): Action
+    {
+        return Action::make('editRecommendation')
+            ->label('تعديل ترشيح')
+            ->icon('heroicon-o-pencil-square')
+            ->modalHeading('تعديل بيانات الترشيح')
+            ->modalDescription('اختر الترشيح وعدّل بياناته. تُسجل جميع التعديلات في سجل التدقيق.')
+            ->modalSubmitActionLabel('حفظ التعديلات')
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->recommendations_count ?? 0) > 0)
+            ->fillForm(function (Model $record): array {
+                $recommendations = $record->recommendations()->orderByDesc('id')->get();
+                if ($recommendations->count() !== 1) {
+                    return [];
+                }
+
+                $first = $recommendations->first();
+
+                return [
+                    'recommendation_id' => $first->getKey(),
+                    'unit_code' => $first->unit_code,
+                    'listing_code' => $first->listing_code,
+                    'unit_type' => $first->unit_type,
+                    'unit_area' => $first->unit_area,
+                    'location_description' => $first->location_description,
+                    'asking_price' => $first->asking_price,
+                    'currency' => $first->currency ?: 'EGP',
+                    'notes' => $first->notes,
+                ];
+            })
+            ->schema([
+                Select::make('recommendation_id')
+                    ->label('الوحدة المرشحة')
+                    ->options(fn (Model $record): array => static::recommendationOptions($record))
+                    ->searchable()
+                    ->live()
+                    ->afterStateUpdated(function ($state, Set $set, Model $record): void {
+                        if (blank($state)) {
+                            return;
+                        }
+
+                        $recommendation = $record->recommendations()->whereKey($state)->first();
+                        if (! $recommendation) {
+                            return;
+                        }
+
+                        $set('unit_code', $recommendation->unit_code);
+                        $set('listing_code', $recommendation->listing_code);
+                        $set('unit_type', $recommendation->unit_type);
+                        $set('unit_area', $recommendation->unit_area);
+                        $set('location_description', $recommendation->location_description);
+                        $set('asking_price', $recommendation->asking_price);
+                        $set('currency', $recommendation->currency ?: 'EGP');
+                        $set('notes', $recommendation->notes);
+                    })
+                    ->required(),
+                ...static::recommendationFields(),
+            ])
+            ->action(function (Model $record, array $data, Schema $schema): void {
+                $actor = auth()->user();
+                abort_unless($actor instanceof User, 403);
+                $recommendationClass = static::department() === Department::Rental ? RentalRecommendation::class : ResaleRecommendation::class;
+                abort_unless($recommendationClass::query()->whereKey($data['recommendation_id'])->where('request_id', $record->getKey())->exists(), 404);
+                FilamentValidationHandler::run(
+                    fn () => app(RecommendationService::class)->updateRecommendation($actor, static::department(), (int) $data['recommendation_id'], $data),
+                    $schema,
+                    'تعذر تعديل بيانات الترشيح',
+                );
+                $record->refresh();
+            })
+            ->successNotificationTitle('تم تعديل بيانات الترشيح');
+    }
+
     public static function changeRecommendationStatusAction(): Action
     {
         return Action::make('changeRecommendationStatus')
@@ -616,7 +683,12 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-arrow-path')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->recommendations_count ?? 0) > 0)
             ->schema([
-                Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable()->required(),
+                Select::make('recommendation_id')
+                    ->label('الوحدة المرشحة')
+                    ->options(fn (Model $record): array => static::recommendationOptions($record))
+                    ->default(fn (Model $record): ?int => $record->recommendations()->count() === 1 ? (int) $record->recommendations()->value('id') : null)
+                    ->searchable()
+                    ->required(),
                 Select::make('status')->label('الحالة')->options(['proposed' => 'مقترحة', 'shared' => 'أُرسلت للعميل', 'selected' => 'اختارها العميل', 'rejected' => 'رفضها العميل', 'withdrawn' => 'سُحبت'])->required(),
             ])
             ->action(function (Model $record, array $data, Schema $schema): void {
@@ -642,7 +714,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-clipboard-document-check')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
-                Select::make('recommendation_id')->label('الوحدة (اختياري)')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
+                Select::make('recommendation_id')->label('الوحدة (اختياري)')->options(fn (Model $record): array => static::recommendationOptions($record))->searchable(),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160)->required(),
                 DateTimePicker::make('inspected_at')->label('وقت الفحص')->default(now())->native(false)->seconds(false)->maxDate(now())->required(),
                 Select::make('photo_match')->label('مدى مطابقة الوحدة للصور')->options(['matches' => 'مطابقة', 'partly_matches' => 'مطابقة جزئيًا', 'does_not_match' => 'غير مطابقة'])->required(),
@@ -691,7 +763,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-calendar-days')
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
-                Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => $record->recommendations()->orderByDesc('id')->get()->mapWithKeys(fn ($item): array => [$item->id => trim(($item->unit_code ?: 'وحدة').' — '.($item->unit_type ?: 'بدون نوع').' — '.$item->getKey())])->all())->searchable(),
+                Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => static::recommendationOptions($record))->searchable(),
                 DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now'])->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160),
             ])
@@ -878,14 +950,86 @@ abstract class SectionRequestResource extends Resource
         return $viewingClass::query()->whereKey($viewingId)->where('request_id', $record->getKey())->exists();
     }
 
-    public static function viewPropertyHistoryAction(): Action
+    public static function viewPropertyHistoryAction(string $name = 'viewPropertyHistory'): Action
     {
-        return Action::make('viewPropertyHistory')
+        return Action::make($name)
             ->label('سجل الترشيحات والمعاينات')
             ->icon('heroicon-o-clipboard-document-list')
+            ->modalHeading('سجل الترشيحات والمعاينات')
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('إغلاق')
             ->modalContent(fn (Model $record) => view('filament.modals.request-property-history', ['record' => $record]));
+    }
+
+    /** @return array<int, \Filament\Forms\Components\Component|\Filament\Schemas\Components\Component> */
+    private static function recommendationFields(): array
+    {
+        return [
+            TextInput::make('unit_code')
+                ->label('كود الوحدة (داخلي / المشروع)')
+                ->placeholder('مثال: A-12')
+                ->helperText('الكود الداخلي أو كود المشروع إن وجد. يضاف بجانب الكود المرجعي التلقائي.')
+                ->maxLength(100),
+            TextInput::make('listing_code')
+                ->label('كود الإعلان (Listing)')
+                ->numeric()
+                ->placeholder('مثال: 10452')
+                ->helperText('رقم الإعلان على الموقع أو المنصة العقارية إن وجد (أرقام فقط).')
+                ->maxLength(30),
+            TextInput::make('unit_type')
+                ->label('نوع الوحدة')
+                ->datalist(array_values(RequestFormSchema::unitTypeOptions()))
+                ->placeholder('شقة، فيلا، دوبلكس...')
+                ->maxLength(80),
+            TextInput::make('unit_area')
+                ->label('المساحة (م²)')
+                ->numeric()
+                ->minValue(0.01),
+            Textarea::make('location_description')
+                ->label('وصف الموقع')
+                ->rows(2)
+                ->maxLength(10000),
+            TextInput::make('asking_price')
+                ->label('السعر المعروض')
+                ->numeric()
+                ->minValue(0),
+            Select::make('currency')
+                ->label('العملة')
+                ->options(['EGP' => 'جنيه مصري', 'USD' => 'دولار أمريكي'])
+                ->default('EGP')
+                ->required(),
+            Textarea::make('notes')
+                ->label('ملاحظات الترشيح')
+                ->rows(3)
+                ->maxLength(10000),
+        ];
+    }
+
+    /** @return array<int, string> */
+    private static function recommendationOptions(Model $record): array
+    {
+        return $record->recommendations()
+            ->orderByDesc('id')
+            ->get()
+            ->mapWithKeys(fn (Model $item): array => [
+                $item->getKey() => static::recommendationLabel($item),
+            ])
+            ->all();
+    }
+
+    public static function recommendationLabel(Model $recommendation, ?Department $department = null): string
+    {
+        $dept = $department ?? static::department();
+        $code = RecordCode::recommendation($dept, $recommendation->getKey());
+
+        $parts = array_filter([
+            $code,
+            filled($recommendation->unit_code) ? "كود {$recommendation->unit_code}" : null,
+            filled($recommendation->listing_code) ? "إعلان {$recommendation->listing_code}" : null,
+            filled($recommendation->unit_type) ? (string) $recommendation->unit_type : null,
+        ]);
+
+        return $parts !== [] ? implode(' — ', $parts) : 'وحدة مرشحة';
     }
 
     public static function changeStageAction(): Action

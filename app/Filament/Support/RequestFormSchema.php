@@ -856,7 +856,7 @@ final class RequestFormSchema
     }
 
     /** @return array<string, string> */
-    private static function unitTypeOptions(): array
+    public static function unitTypeOptions(): array
     {
         return [
             RequestUnitType::Apartment->value => 'شقة',

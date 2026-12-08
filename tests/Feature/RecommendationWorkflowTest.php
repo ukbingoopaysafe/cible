@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Enums\Department;
+use App\Filament\Resources\RentalRequests\Pages\ViewRentalRequest;
 use App\Filament\Support\AuditEventResource;
+use App\Filament\Support\SectionRequestResource;
+use App\Support\RecordCode;
 use App\Models\AuditEvent;
 use App\Models\RentalArea;
 use App\Models\RentalBroker;
@@ -15,8 +18,10 @@ use App\Models\User;
 use App\Services\CustomerService;
 use App\Services\RecommendationService;
 use App\Services\RequestService;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -304,5 +309,90 @@ class RecommendationWorkflowTest extends TestCase
             'link_request_broker' => false,
             'notes' => 'ملاحظات فحص',
         ];
+    }
+
+    public function test_recommendation_codes_are_unified_and_employee_can_edit_recommendation_with_audit_and_duplicate_guard(): void
+    {
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $employee->departmentMemberships()->create(['department' => Department::Rental]);
+
+        $customer = app(CustomerService::class)->create($employee, Department::Rental, [
+            'name' => 'عميل تعديل الترشيح',
+            'phone' => '01012345888',
+            'phone_country' => 'EG',
+        ]);
+        $request = app(RequestService::class)->create($employee, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        $service = app(RecommendationService::class);
+        $first = $service->createRecommendation($employee, Department::Rental, $request->id, [
+            'unit_code' => 'A-10',
+            'listing_code' => '1001',
+            'unit_type' => 'شقة',
+            'asking_price' => 5000,
+            'currency' => 'EGP',
+        ]);
+        $second = $service->createRecommendation($employee, Department::Rental, $request->id, [
+            'unit_type' => 'فيلا',
+            'location_description' => 'التجمع الخامس',
+            'currency' => 'EGP',
+        ]);
+
+        $this->assertSame('Ru-01', RecordCode::recommendation(Department::Rental, 1));
+        $this->assertSame('Su-01', RecordCode::recommendation(Department::Resale, 1));
+        $this->assertStringContainsString('Ru-0'.$first->id, SectionRequestResource::recommendationLabel($first, Department::Rental));
+        $this->assertStringContainsString('كود A-10', SectionRequestResource::recommendationLabel($first, Department::Rental));
+        $this->assertStringNotContainsString('وحدة دون كود', SectionRequestResource::recommendationLabel($second, Department::Rental));
+
+        try {
+            $service->updateRecommendation($employee, Department::Rental, $second->id, [
+                'unit_code' => 'A-10',
+                'currency' => 'EGP',
+            ]);
+            $this->fail('Duplicate unit_code on the same request must be rejected.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('unit_code', $exception->errors());
+        }
+
+        $updated = $service->updateRecommendation($employee, Department::Rental, $second->id, [
+            'unit_code' => 'V-22',
+            'listing_code' => '2002',
+            'unit_type' => 'فيلا',
+            'unit_area' => 320,
+            'location_description' => 'التجمع الخامس — اللوتس',
+            'asking_price' => 25000,
+            'currency' => 'EGP',
+            'notes' => 'تم تصحيح الكود والسعر',
+        ]);
+
+        $this->assertSame('V-22', $updated->unit_code);
+        $this->assertSame('2002', $updated->listing_code);
+        $this->assertDatabaseHas('audit_events', [
+            'event_key' => 'recommendation.updated',
+            'subject_id' => $second->id,
+            'actor_user_id' => $employee->id,
+        ]);
+
+        Livewire::actingAs($employee)
+            ->test(ViewRentalRequest::class, ['record' => $request->id])
+            ->assertOk()
+            ->assertSee('الترشيحات والمعاينات')
+            ->callAction('editRecommendation', [
+                'recommendation_id' => $second->id,
+                'unit_code' => 'V-23',
+                'listing_code' => '2002',
+                'unit_type' => 'فيلا',
+                'asking_price' => 26000,
+                'currency' => 'EGP',
+            ])
+            ->assertHasNoActionErrors();
+
+        $this->assertDatabaseHas('rental_recommendations', [
+            'id' => $second->id,
+            'unit_code' => 'V-23',
+        ]);
     }
 }

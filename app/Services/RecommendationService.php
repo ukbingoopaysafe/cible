@@ -27,26 +27,12 @@ class RecommendationService
     public function createRecommendation(User $actor, Department $department, int $requestId, array $data): Model
     {
         $this->authorize($actor, $department);
-        $request = $this->requestClass($department)::query()->findOrFail($requestId);
-        $this->ensureOpen($request);
-
-        $validated = Validator::make($data, [
-            'unit_code' => ['nullable', 'string', 'max:100'],
-            'listing_code' => ['nullable', 'digits_between:1,30'],
-            'unit_type' => ['nullable', 'string', 'max:80'],
-            'unit_area' => ['nullable', 'numeric', 'gt:0', 'max:99999999'],
-            'location_description' => ['nullable', 'string', 'max:10000'],
-            'asking_price' => ['nullable', 'numeric', 'gte:0', 'max:9999999999999'],
-            'currency' => ['required', Rule::in(['EGP', 'USD'])],
-            'notes' => ['nullable', 'string', 'max:10000'],
-        ])->validate();
-        if (blank($validated['unit_code'] ?? null) && blank($validated['listing_code'] ?? null) && blank($validated['unit_type'] ?? null) && blank($validated['location_description'] ?? null)) {
-            throw ValidationException::withMessages(['unit_code' => 'أدخل كودًا أو نوعًا أو وصف موقع واحدًا على الأقل للتعرف على الوحدة.']);
-        }
+        $validated = $this->validateRecommendationData($data);
 
         return DB::transaction(function () use ($actor, $department, $requestId, $validated): Model {
             $request = $this->requestClass($department)::query()->lockForUpdate()->findOrFail($requestId);
             $this->ensureOpen($request);
+            $this->assertNoDuplicateCodes($department, (int) $request->getKey(), $validated);
 
             $recommendation = $this->recommendationClass($department)::query()->create([
                 ...$validated,
@@ -61,6 +47,49 @@ class RecommendationService
         });
     }
 
+    public function updateRecommendation(User $actor, Department $department, int $recommendationId, array $data): Model
+    {
+        $this->authorize($actor, $department);
+        $validated = $this->validateRecommendationData($data);
+
+        return DB::transaction(function () use ($actor, $department, $recommendationId, $validated): Model {
+            $recommendation = $this->recommendationClass($department)::query()->lockForUpdate()->findOrFail($recommendationId);
+            $request = $this->requestClass($department)::query()->lockForUpdate()->findOrFail($recommendation->request_id);
+            $this->ensureOpen($request);
+            $this->assertNoDuplicateCodes($department, (int) $request->getKey(), $validated, (int) $recommendation->getKey());
+
+            $before = [];
+            $after = [];
+            foreach (['unit_code', 'listing_code', 'unit_type', 'unit_area', 'location_description', 'asking_price', 'currency', 'notes'] as $field) {
+                $current = $recommendation->getAttribute($field);
+                $incoming = $validated[$field] ?? null;
+
+                if (in_array($field, ['unit_area', 'asking_price'], true)) {
+                    $currentNorm = $current !== null ? number_format((float) $current, 2, '.', '') : null;
+                    $incomingNorm = $incoming !== null ? number_format((float) $incoming, 2, '.', '') : null;
+                } else {
+                    $currentNorm = $current !== null ? (string) $current : null;
+                    $incomingNorm = $incoming !== null ? (string) $incoming : null;
+                }
+
+                if ($currentNorm !== $incomingNorm) {
+                    $before[$field] = $currentNorm;
+                    $after[$field] = $incomingNorm;
+                }
+            }
+
+            if ($after === []) {
+                return $recommendation;
+            }
+
+            $recommendation->update($validated);
+            $auditEvent = $this->audit($actor, $department, 'recommendation.updated', $recommendation, $after, $before);
+            app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تعديل بيانات ترشيح', $auditEvent);
+
+            return $recommendation->refresh();
+        });
+    }
+
     public function updateRecommendationStatus(User $actor, Department $department, int $recommendationId, string $status): Model
     {
         $this->authorize($actor, $department);
@@ -71,6 +100,10 @@ class RecommendationService
             $request = $this->requestClass($department)::query()->lockForUpdate()->findOrFail($recommendation->request_id);
             $this->ensureOpen($request);
             $before = $recommendation->status;
+            if ($before === $status) {
+                return $recommendation;
+            }
+
             $recommendation->update(['status' => $status]);
             $auditEvent = $this->audit($actor, $department, 'recommendation.status_changed', $recommendation, ['from' => $before, 'to' => $status]);
             app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تحديث حالة ترشيح', $auditEvent);
@@ -450,7 +483,68 @@ class RecommendationService
         return $department === Department::Rental ? RentalViewing::class : ResaleViewing::class;
     }
 
-    private function audit(User $actor, Department $department, string $event, Model $subject, array $after): AuditEvent
+    /** @param array<string, mixed> $data @return array<string, mixed> */
+    private function validateRecommendationData(array $data): array
+    {
+        foreach (['unit_code', 'listing_code', 'unit_type', 'location_description', 'notes'] as $stringField) {
+            if (array_key_exists($stringField, $data) && is_string($data[$stringField])) {
+                $trimmed = trim($data[$stringField]);
+                $data[$stringField] = $trimmed === '' ? null : $trimmed;
+            }
+        }
+
+        $validated = Validator::make($data, [
+            'unit_code' => ['nullable', 'string', 'max:100'],
+            'listing_code' => ['nullable', 'digits_between:1,30'],
+            'unit_type' => ['nullable', 'string', 'max:80'],
+            'unit_area' => ['nullable', 'numeric', 'gt:0', 'max:99999999'],
+            'location_description' => ['nullable', 'string', 'max:10000'],
+            'asking_price' => ['nullable', 'numeric', 'gte:0', 'max:9999999999999'],
+            'currency' => ['required', Rule::in(['EGP', 'USD'])],
+            'notes' => ['nullable', 'string', 'max:10000'],
+        ])->validate();
+
+        if (blank($validated['unit_code'] ?? null)
+            && blank($validated['listing_code'] ?? null)
+            && blank($validated['unit_type'] ?? null)
+            && blank($validated['location_description'] ?? null)) {
+            throw ValidationException::withMessages(['unit_code' => 'أدخل كودًا أو نوعًا أو وصف موقع واحدًا على الأقل للتعرف على الوحدة.']);
+        }
+
+        return $validated;
+    }
+
+    /** @param array<string, mixed> $validated */
+    private function assertNoDuplicateCodes(Department $department, int $requestId, array $validated, ?int $ignoreRecommendationId = null): void
+    {
+        $modelClass = $this->recommendationClass($department);
+
+        if (filled($validated['unit_code'] ?? null)) {
+            $duplicateUnit = $modelClass::query()
+                ->where('request_id', $requestId)
+                ->where('unit_code', $validated['unit_code'])
+                ->when($ignoreRecommendationId !== null, fn ($q) => $q->whereKeyNot($ignoreRecommendationId))
+                ->exists();
+
+            if ($duplicateUnit) {
+                throw ValidationException::withMessages(['unit_code' => 'يوجد ترشيح آخر بنفس كود الوحدة على هذا الطلب.']);
+            }
+        }
+
+        if (filled($validated['listing_code'] ?? null)) {
+            $duplicateListing = $modelClass::query()
+                ->where('request_id', $requestId)
+                ->where('listing_code', $validated['listing_code'])
+                ->when($ignoreRecommendationId !== null, fn ($q) => $q->whereKeyNot($ignoreRecommendationId))
+                ->exists();
+
+            if ($duplicateListing) {
+                throw ValidationException::withMessages(['listing_code' => 'يوجد ترشيح آخر بنفس كود الإعلان (Listing) على هذا الطلب.']);
+            }
+        }
+    }
+
+    private function audit(User $actor, Department $department, string $event, Model $subject, array $after, ?array $before = null): AuditEvent
     {
         return AuditEvent::query()->create([
             'actor_user_id' => $actor->id,
@@ -458,7 +552,7 @@ class RecommendationService
             'event_key' => $event,
             'subject_type' => $subject::class,
             'subject_id' => $subject->getKey(),
-            'before_values' => null,
+            'before_values' => $before,
             'after_values' => $after,
             'reason' => null,
             'created_at' => now(),

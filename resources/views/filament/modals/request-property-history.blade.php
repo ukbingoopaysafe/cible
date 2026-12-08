@@ -1,11 +1,27 @@
+@php
+    $department = $record instanceof \App\Models\RentalRequest
+        ? \App\Enums\Department::Rental
+        : \App\Enums\Department::Resale;
+@endphp
 <div class="space-y-6 text-sm">
     <section>
         <h3 class="mb-3 text-base font-semibold">الترشيحات المسجلة</h3>
-        @forelse ($record->recommendations()->with('inspections.linkedBroker')->latest()->get() as $recommendation)
+        @forelse ($record->recommendations()->with(['inspections.linkedBroker', 'creator'])->latest()->get() as $recommendation)
+            @php
+                $recCode = \App\Support\RecordCode::recommendation($department, $recommendation->getKey());
+            @endphp
             <article class="mb-3 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <strong>{{ $recommendation->unit_code ?: 'وحدة دون كود' }} — {{ $recommendation->unit_type ?: 'النوع غير محدد' }}</strong>
-                    <span class="rounded bg-gray-100 px-2 py-1 dark:bg-gray-800">
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if ($recCode)
+                            <span class="fi-badge fi-size-sm fi-color-primary font-mono" dir="ltr">{{ $recCode }}</span>
+                        @endif
+                        <strong>
+                            {{ $recommendation->unit_code ? "كود {$recommendation->unit_code}" : ($recommendation->listing_code ? "إعلان {$recommendation->listing_code}" : 'وحدة مرشحة') }}
+                            @if ($recommendation->unit_type) — {{ $recommendation->unit_type }} @endif
+                        </strong>
+                    </div>
+                    <span class="rounded bg-gray-100 px-2 py-1 text-xs font-medium dark:bg-gray-800">
                         {{ ['proposed' => 'مقترحة', 'shared' => 'أُرسلت للعميل', 'selected' => 'اختارها العميل', 'rejected' => 'رفضها العميل', 'withdrawn' => 'سُحبت'][$recommendation->status] ?? $recommendation->status }}
                     </span>
                 </div>
@@ -13,9 +29,13 @@
                     {{ $recommendation->location_description ?: 'لا يوجد وصف للموقع' }}
                     @if ($recommendation->unit_area) · {{ number_format((float) $recommendation->unit_area, 2) }} م² @endif
                     @if ($recommendation->asking_price) · <bdi dir="ltr" class="bidi-isolate">{{ number_format((float) $recommendation->asking_price, 2) }} {{ $recommendation->currency }}</bdi> @endif
-                    @if ($recommendation->listing_code) · Listing {{ $recommendation->listing_code }} @endif
+                    @if ($recommendation->listing_code) · كود الإعلان: <span dir="ltr">{{ $recommendation->listing_code }}</span> @endif
                 </p>
                 @if ($recommendation->notes)<p class="mt-2 whitespace-pre-line">{{ $recommendation->notes }}</p>@endif
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    أُضيف بواسطة: {{ $recommendation->creator?->name ?? '—' }}
+                    @if ($recommendation->created_at) · <bdi dir="ltr" class="bidi-isolate">{{ app(\App\Support\DateTimePresenter::class)->formatDateTime($recommendation->created_at) }}</bdi> @endif
+                </p>
 
                 @if ($recommendation->inspections->isNotEmpty())
                     <div class="mt-3 border-t border-gray-200 pt-3 dark:border-gray-700">
@@ -76,7 +96,7 @@
                     @endif
                 </strong>
                 — {{ $viewing->appointment_status->label() }}
-                @if ($viewing->recommendation) — {{ $viewing->recommendation->unit_code ?: 'وحدة دون كود' }} @endif
+                @if ($viewing->recommendation) — {{ \App\Filament\Support\SectionRequestResource::recommendationLabel($viewing->recommendation, $department) }} @endif
                 @if ($viewing->field_representative_name) — المندوب: {{ $viewing->field_representative_name }} @endif
                 @php
                     $resultLabels = $record instanceof \App\Models\RentalRequest

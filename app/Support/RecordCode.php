@@ -10,6 +10,7 @@ class RecordCode
 {
     public const TYPE_REQUEST = 'request';
     public const TYPE_CUSTOMER = 'customer';
+    public const TYPE_RECOMMENDATION = 'recommendation';
 
     public static function prefix(Department $department, string $type): string
     {
@@ -18,6 +19,8 @@ class RecordCode
             [Department::Resale, self::TYPE_REQUEST] => 'Sr-',
             [Department::Rental, self::TYPE_CUSTOMER] => 'Rc-',
             [Department::Resale, self::TYPE_CUSTOMER] => 'Sc-',
+            [Department::Rental, self::TYPE_RECOMMENDATION] => 'Ru-',
+            [Department::Resale, self::TYPE_RECOMMENDATION] => 'Su-',
             default => throw new InvalidArgumentException("Invalid department or record type: {$department->value}, {$type}"),
         };
     }
@@ -27,7 +30,7 @@ class RecordCode
      */
     public static function allPrefixes(): array
     {
-        return ['Rc-', 'Rr-', 'Sc-', 'Sr-'];
+        return ['Rc-', 'Rr-', 'Ru-', 'Sc-', 'Sr-', 'Su-'];
     }
 
     /**
@@ -60,6 +63,11 @@ class RecordCode
     public static function customer(Department $department, int|string|null $id): ?string
     {
         return self::generate($department, self::TYPE_CUSTOMER, $id);
+    }
+
+    public static function recommendation(Department $department, int|string|null $id): ?string
+    {
+        return self::generate($department, self::TYPE_RECOMMENDATION, $id);
     }
 
     /**
