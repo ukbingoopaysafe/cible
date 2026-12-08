@@ -2343,8 +2343,8 @@ td.record-code-cell {
 }
 
 /* Only take over the panel layout while it is open; the floating plugin hides it with display: none. */
-.fi-ta-col-manager-dropdown .fi-dropdown-panel[style*="display: block"],
-.fi-dropdown-panel[style*="display: block"]:has(.fi-ta-col-manager) {
+.fi-ta-col-manager-dropdown .fi-dropdown-panel:not([style*="display: none"]),
+.fi-dropdown-panel:not([style*="display: none"]):has(.fi-ta-col-manager) {
     display: flex !important;
     flex-direction: column !important;
 }
@@ -2352,7 +2352,7 @@ td.record-code-cell {
 .fi-ta-col-manager {
     display: flex !important;
     flex-direction: column !important;
-    max-height: 100% !important;
+    max-height: min(24rem, calc(100vh - 6rem)) !important;
     min-height: 0 !important;
     overflow: hidden !important;
     padding: 0 !important;
@@ -2378,7 +2378,7 @@ td.record-code-cell {
     grid-template-columns: 1fr !important;
     flex: 1 1 auto !important;
     min-height: 0 !important;
-    max-height: 18rem !important;
+    margin-top: 0 !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
     overscroll-behavior: contain !important;

@@ -1170,4 +1170,52 @@ class FilamentUiAccessTest extends TestCase
             'result' => 'متابعة دورية عبر صفحة متابعة العميل',
         ]);
     }
+
+    public function test_table_persists_filters_and_cleared_filters_in_session(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $manager->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل تذكر الفلاتر',
+            'phone' => '01012349988',
+            'phone_country' => 'EG',
+        ]);
+
+        $areaId = RentalArea::query()->firstOrFail()->id;
+
+        $activeRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => $areaId,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        $closedRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => $areaId,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+        app(RequestService::class)->close($manager, Department::Rental, $closedRequest->id, [
+            'outcome' => 'successful',
+        ]);
+
+        Livewire::actingAs($manager)
+            ->test(ListRentalRequests::class)
+            ->filterTable('status', RequestStatus::Active->value)
+            ->assertCanSeeTableRecords([$activeRequest])
+            ->assertCanNotSeeTableRecords([$closedRequest]);
+
+        // Re-mounting the page in the same session should keep the active filter applied.
+        Livewire::actingAs($manager)
+            ->test(ListRentalRequests::class)
+            ->assertCanSeeTableRecords([$activeRequest])
+            ->assertCanNotSeeTableRecords([$closedRequest])
+            ->resetTableFilters()
+            ->assertCanSeeTableRecords([$activeRequest, $closedRequest]);
+
+        // Re-mounting after resetting filters should remember that filters were cleared.
+        Livewire::actingAs($manager)
+            ->test(ListRentalRequests::class)
+            ->assertCanSeeTableRecords([$activeRequest, $closedRequest]);
+    }
 }

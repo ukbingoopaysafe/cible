@@ -10,6 +10,7 @@ use App\Support\DateTimeLocale;
 use App\Support\DateTimePresenter;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
+use Filament\Tables\Table;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Database\Eloquent\Relations\Relation;
 
@@ -62,6 +63,14 @@ class AppServiceProvider extends ServiceProvider
                     ->displayFormat($presenter->getFilamentDateTimePattern())
                     ->timezone('Africa/Cairo');
             },
+        );
+
+        Table::configureUsing(
+            static fn (Table $table): Table => $table
+                ->persistFiltersInSession()
+                ->persistColumnsInSession()
+                ->persistSortInSession()
+                ->persistRecordsPerPageInSession(),
         );
 
         Relation::morphMap([
