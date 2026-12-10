@@ -293,18 +293,20 @@ class StaffManagementService
             return $user;
         }
 
-        $user->disableMultiFactorAuthentication();
+        return DB::transaction(function () use ($actor, $user): User {
+            $user->disableMultiFactorAuthentication();
 
-        $this->recordAudit(
-            actor: $actor,
-            department: $this->primaryAuditDepartment($user),
-            event: 'staff.mfa_disabled',
-            subject: $user,
-            before: ['mfa_enabled' => true],
-            after: ['mfa_enabled' => false],
-        );
+            $this->recordAudit(
+                actor: $actor,
+                department: $this->primaryAuditDepartment($user),
+                event: 'staff.mfa_disabled',
+                subject: $user,
+                before: ['mfa_enabled' => true],
+                after: ['mfa_enabled' => false],
+            );
 
-        return $user;
+            return $user;
+        });
     }
 
     /** @param array<string, mixed>|null $before @param array<string, mixed> $after */

@@ -4,10 +4,22 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
 
 class AuditEvent extends Model
 {
     public $timestamps = false;
+
+    protected static function booted(): void
+    {
+        static::updating(function (): void {
+            throw new LogicException('سجلات التدقيق غير قابلة للتعديل.');
+        });
+
+        static::deleting(function (): void {
+            throw new LogicException('سجلات التدقيق غير قابلة للحذف.');
+        });
+    }
 
     protected $fillable = [
         'actor_user_id',
