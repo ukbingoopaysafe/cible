@@ -219,8 +219,8 @@ abstract class AuditEventResource extends Resource
                 TextColumn::make('actor.name')->label('المنفذ')->state(fn (AuditEvent $record): string => $record->actor?->name ?? 'النظام')->searchable(),
                 TextColumn::make('event_key')->label('العملية')->badge()->formatStateUsing(fn (string $state): string => self::eventLabel($state)),
                 TextColumn::make('subject_id')->label('السجل')->formatStateUsing(fn (int|string $state, AuditEvent $record): string => self::subjectDisplay($record))->searchable(),
-                TextColumn::make('before_values')->label('قبل')->formatStateUsing(fn ($state, AuditEvent $record): string => self::formatValues($state, $record))->wrap()->toggleable(),
-                TextColumn::make('after_values')->label('بعد')->formatStateUsing(fn ($state, AuditEvent $record): string => self::formatValues($state, $record))->wrap()->toggleable(),
+                TextColumn::make('before_values')->label('قبل')->state(fn (AuditEvent $record): string => self::formatValues($record->before_values, $record))->wrap()->toggleable(),
+                TextColumn::make('after_values')->label('بعد')->state(fn (AuditEvent $record): string => self::formatValues($record->after_values, $record))->wrap()->toggleable(),
                 TextColumn::make('reason')->label('السبب')->placeholder('—')->wrap()->searchable()->toggleable(),
             ])
             ->filters([
