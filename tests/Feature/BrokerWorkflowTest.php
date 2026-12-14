@@ -3,12 +3,16 @@
 namespace Tests\Feature;
 
 use App\Enums\Department;
+use App\Filament\Resources\RentalRequests\Pages\ViewRentalRequest;
+use App\Models\ContactChangeRequest;
 use App\Models\RentalArea;
 use App\Models\User;
 use App\Services\BrokerService;
+use App\Services\ContactChangeApprovalService;
 use App\Services\RequestService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class BrokerWorkflowTest extends TestCase
@@ -89,5 +93,54 @@ class BrokerWorkflowTest extends TestCase
             $this->assertDatabaseHas('rental_brokers', ['id' => $broker->id]);
             $this->assertDatabaseHas('rental_requests', ['id' => $request->id, 'broker_id' => $broker->id]);
         }
+    }
+
+    public function test_broker_nationality_and_dealing_method_are_persisted_approved_and_visible_on_requests(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $manager->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+        $employee = User::factory()->create(['is_company_manager' => false]);
+        $employee->departmentMemberships()->create(['department' => Department::Rental]);
+        $employee->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+
+        $broker = app(BrokerService::class)->create($employee, Department::Rental, [
+            'name' => 'وسيط الجنسية والتعامل',
+            'nationality' => 'مصري',
+            'dealing_method' => 'كل طرف بعميله والعمولة مناصفة',
+        ]);
+
+        $this->assertSame('مصري', $broker->nationality);
+        $this->assertSame('كل طرف بعميله والعمولة مناصفة', $broker->dealing_method);
+
+        $snapshot = app(BrokerService::class)->auditValues($broker);
+        $changeRequest = app(BrokerService::class)->update(
+            $employee,
+            Department::Rental,
+            $broker->id,
+            [
+                'name' => 'وسيط الجنسية والتعامل',
+                'nationality' => 'سعودي',
+                'dealing_method' => 'نسبة 25% من عمولة المالك فقط',
+            ],
+            expectedSnapshot: $snapshot,
+        );
+        $this->assertInstanceOf(ContactChangeRequest::class, $changeRequest);
+
+        app(ContactChangeApprovalService::class)->decide($manager, $changeRequest->id, true);
+        $broker->refresh();
+        $this->assertSame('سعودي', $broker->nationality);
+        $this->assertSame('نسبة 25% من عمولة المالك فقط', $broker->dealing_method);
+
+        $request = app(RequestService::class)->create($employee, Department::Rental, [
+            'broker_id' => $broker->id,
+            'contact_party' => 'broker',
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        Livewire::actingAs($employee)
+            ->test(ViewRentalRequest::class, ['record' => $request->id])
+            ->assertSee('سعودي')
+            ->assertSee('نسبة 25% من عمولة المالك فقط');
     }
 }

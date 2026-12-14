@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\BrokerService;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Component;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
@@ -28,7 +29,15 @@ final class BrokerFormSchema
                         ->live(debounce: 500)
                         ->afterStateUpdated(function (Set $set): void {
                             $set('reviewed_similar_names', false);
-                        })
+                        }),
+                    TextInput::make('nationality')
+                        ->label('الجنسية')
+                        ->maxLength(100),
+                    Textarea::make('dealing_method')
+                        ->label('طريقة التعامل')
+                        ->placeholder('اكتب طريقة التعامل مع الوسيط')
+                        ->rows(3)
+                        ->maxLength(2000)
                         ->columnSpanFull(),
                     ContactPhonesField::make(required: false)
                         ->columnSpanFull(),

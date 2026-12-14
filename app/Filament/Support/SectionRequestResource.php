@@ -88,7 +88,7 @@ abstract class SectionRequestResource extends Resource
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->with(['customer.phoneNumbers', 'broker.phoneNumbers', 'area', 'owner', 'leadSource', 'closeReason', 'deal.commissions'])
+        return $query->with(['customer.phoneNumbers', 'customer.leadSource', 'broker.phoneNumbers', 'area', 'owner', 'leadSource', 'closeReason', 'deal.commissions'])
             ->with(['reassignments' => fn ($relationQuery) => $relationQuery->where('status', 'pending')])
             ->withCount('activities')
             ->withCount([

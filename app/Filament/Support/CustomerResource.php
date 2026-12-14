@@ -11,7 +11,9 @@ use App\Exports\ResaleCustomerExporter;
 use App\Filament\Resources\RentalRequests\RentalRequestResource;
 use App\Filament\Resources\ResaleRequests\ResaleRequestResource;
 use App\Models\RentalDeal;
+use App\Models\RentalLeadSource;
 use App\Models\ResaleDeal;
+use App\Models\ResaleLeadSource;
 use App\Models\User;
 use App\Services\CustomerFollowUpService;
 use App\Services\CustomerService;
@@ -54,7 +56,7 @@ abstract class CustomerResource extends Resource
         $actor = auth()->user();
 
         return parent::getEloquentQuery()
-            ->with(['customerFollowUps.owner', 'phoneNumbers'])
+            ->with(['customerFollowUps.owner', 'phoneNumbers', 'leadSource'])
             ->withCount('customerFollowUps')
             ->withCount('requests')
             ->withCount(['contactChangeRequests as pending_contact_change_requests_count' => fn (Builder $query): Builder => $query->where('status', ContactChangeRequestStatus::Pending->value)])
@@ -138,6 +140,7 @@ abstract class CustomerResource extends Resource
                     })
                     ->toggleable(),
                 TextColumn::make('nationality')->label('الجنسية')->placeholder('—')->searchable()->sortable()->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('leadSource.name')->label('مصدر الوصول')->placeholder('—')->toggleable(),
                 TextColumn::make('requests_count')->label('الطلبات')->sortable()->toggleable(),
                 TextColumn::make('customer_follow_ups_count')->label('سجلات المتابعة')->badge()->color('info')->sortable()->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')->label('تاريخ التسجيل')->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))->html()->sortable()->toggleable(isToggledHiddenByDefault: true),
@@ -207,6 +210,10 @@ abstract class CustomerResource extends Resource
                     ->fillForm(fn (Model $record): array => [
                         'name' => $record->name,
                         'nationality' => $record->nationality,
+                        'lead_source_id' => $record->lead_source_id,
+                        'lead_source_other' => $record->lead_source_other,
+                        'lead_source_referrer_name' => $record->lead_source_referrer_name,
+                        'lead_source_referrer_unknown' => (bool) $record->lead_source_referrer_unknown,
                         'record_snapshot' => json_encode(app(CustomerService::class)->auditValues($record), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     ] + ContactPhonesField::fromContact($record))
                     ->action(function (Model $record, array $data, Schema $schema): void {
@@ -548,6 +555,10 @@ abstract class CustomerResource extends Resource
                     TextInput::make('nationality')->label('الجنسية')->maxLength(100),
                 ]),
             ContactPhonesField::make(required: true),
+            ...LeadSourceFormFields::make(
+                static::department() === Department::Rental ? RentalLeadSource::class : ResaleLeadSource::class,
+                $editing,
+            ),
             Checkbox::make('reviewed_similar_names')
                 ->label('تأكيد: هذا عميل مختلف رغم تشابه الاسم.')
                 ->helperText('يظهر التنبيه عند وجود عميل آخر باسم مشابه لتجنب التكرار.')

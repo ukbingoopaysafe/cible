@@ -3,10 +3,10 @@
 namespace App\Services;
 
 use App\Enums\Department;
+use App\Models\AuditEvent;
 use App\Models\ContactChangeRequest;
 use App\Models\RentalCustomer;
 use App\Models\ResaleCustomer;
-use App\Models\AuditEvent;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Model;
@@ -65,6 +65,8 @@ class CustomerService
             throw new AuthorizationException('لا تملك صلاحية الوصول إلى هذا القسم.');
         }
 
+        $leadSourceData = app(LeadSourceAttributionValidator::class)->validateForCreate($department, $attributes);
+
         $attributes = Validator::make($attributes, [
             'name' => ['required', 'string', 'max:255'],
             'phones' => ['sometimes', 'array'],
@@ -97,6 +99,10 @@ class CustomerService
         $phones = $this->contactPhoneNumbers->prepareFor($customer, $this->phoneRows($attributes), required: true);
         $customer->name = $attributes['name'];
         $customer->nationality = $attributes['nationality'] ?? null;
+        $customer->lead_source_id = $leadSourceData['lead_source_id'];
+        $customer->lead_source_other = $leadSourceData['lead_source_other'];
+        $customer->lead_source_referrer_name = $leadSourceData['lead_source_referrer_name'];
+        $customer->lead_source_referrer_unknown = $leadSourceData['lead_source_referrer_unknown'];
 
         return DB::transaction(function () use ($customer, $phones, $actor, $department): Model {
             $customer->save();
@@ -139,6 +145,8 @@ class CustomerService
                 'request' => 'تغيرت بيانات العميل أثناء تحرير النموذج. أغلقه وافتحه مجددًا لمراجعة أحدث البيانات.',
             ]);
         }
+        $leadSourceData = app(LeadSourceAttributionValidator::class)->validateForUpdate($department, $customer, $attributes);
+
         $attributes = Validator::make($attributes, [
             'name' => ['required', 'string', 'max:255'],
             'phones' => ['sometimes', 'array'],
@@ -169,6 +177,7 @@ class CustomerService
             'name' => $attributes['name'],
             'phones' => $this->auditPhoneRows($phones),
             'nationality' => $attributes['nationality'] ?? null,
+            ...$leadSourceData,
         ];
 
         if ($before === $after) {
@@ -195,6 +204,10 @@ class CustomerService
         return DB::transaction(function () use ($customer, $phones, $before, $after, $actor, $department): Model {
             $customer->name = $after['name'];
             $customer->nationality = $after['nationality'];
+            $customer->lead_source_id = $after['lead_source_id'];
+            $customer->lead_source_other = $after['lead_source_other'];
+            $customer->lead_source_referrer_name = $after['lead_source_referrer_name'];
+            $customer->lead_source_referrer_unknown = $after['lead_source_referrer_unknown'];
             $customer->save();
             $this->contactPhoneNumbers->replaceFor($customer, $phones);
             $after = $this->auditValues($customer);
@@ -282,6 +295,10 @@ class CustomerService
                 'sort_order' => (int) $phone->sort_order,
             ])->all(),
             'nationality' => $customer->nationality,
+            'lead_source_id' => $customer->lead_source_id,
+            'lead_source_other' => $customer->lead_source_other,
+            'lead_source_referrer_name' => $customer->lead_source_referrer_name,
+            'lead_source_referrer_unknown' => (bool) $customer->lead_source_referrer_unknown,
         ];
     }
 
@@ -323,11 +340,199 @@ class CustomerService
             'event_key' => $event,
             'subject_type' => $customer::class,
             'subject_id' => $customer->getKey(),
-            'before_values' => $before,
-            'after_values' => $after,
+            'before_values' => $this->redactAuditSnapshot($before),
+            'after_values' => $this->redactAuditSnapshot($after),
             'reason' => null,
             'created_at' => now(),
         ]);
+    }
+
+    /** @param array<string, mixed>|null $values @return array<string, mixed>|null */
+    private function redactAuditSnapshot(?array $values): ?array
+    {
+        if ($values === null) {
+            return null;
+        }
+
+        foreach (['lead_source_other', 'lead_source_referrer_name'] as $field) {
+            if (array_key_exists($field, $values) && filled($values[$field])) {
+                $values[$field] = '[تغير النص؛ المحتوى محفوظ في سجل العميل]';
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array{lead_source_id: ?int, lead_source_other: ?string, lead_source_referrer_name: ?string, lead_source_referrer_unknown: bool}
+     */
+    private function validateLeadSourceForCreate(Department $department, array $data): array
+    {
+        $sourceClass = $department === Department::Rental ? RentalLeadSource::class : ResaleLeadSource::class;
+        $sourceTable = $sourceClass::query()->getModel()->getTable();
+
+        if (isset($data['lead_source_referrer_name']) && is_string($data['lead_source_referrer_name'])) {
+            $data['lead_source_referrer_name'] = trim($data['lead_source_referrer_name']);
+        }
+
+        $validator = Validator::make($data, [
+            'lead_source_id' => ['nullable', 'integer', Rule::exists($sourceTable, 'id')],
+            'lead_source_other' => ['nullable', 'string', 'max:255'],
+            'lead_source_referrer_name' => ['nullable', 'string', 'max:255'],
+            'lead_source_referrer_unknown' => ['nullable', 'boolean'],
+        ]);
+
+        $validator->after(function ($validator) use ($sourceClass, $data): void {
+            $leadSourceId = $data['lead_source_id'] ?? null;
+            $leadSource = $leadSourceId ? $sourceClass::query()->find($leadSourceId) : null;
+            if ($leadSourceId && (! $leadSource?->is_active || ! $leadSource->type->isSelectableForNewRequests())) {
+                $validator->errors()->add('lead_source_id', 'مصدر الوصول غير متاح للاستخدام.');
+            }
+            $sourceNeedsDetails = $this->leadSourceNeedsDetails($leadSource);
+            if ($sourceNeedsDetails && empty($data['lead_source_other'])) {
+                $message = $leadSource?->type === LeadSourceType::Other
+                    ? 'اكتب مصدر الوصول عند اختيار «أخرى».'
+                    : 'اكتب اسم المنصة أو تفاصيل مصدر الوصول.';
+                $validator->errors()->add('lead_source_other', $message);
+            }
+            if (! $sourceNeedsDetails && ! empty($data['lead_source_other'])) {
+                $validator->errors()->add('lead_source_other', 'تُستخدم هذه التفاصيل فقط مع المصادر التي تتطلب توضيحًا.');
+            }
+            if ($leadSource?->type === LeadSourceType::PersonReferral) {
+                $hasName = filled($data['lead_source_referrer_name'] ?? null);
+                $isUnknown = in_array($data['lead_source_referrer_unknown'] ?? false, [true, 1, '1'], true);
+                if (! $hasName && ! $isUnknown) {
+                    $validator->errors()->add('lead_source_referrer_name', 'أدخل اسم الشخص المُحيل أو اختر «الاسم غير معروف».');
+                } elseif ($hasName && $isUnknown) {
+                    $validator->errors()->add('lead_source_referrer_name', 'اختر اسم الشخص المُحيل أو «الاسم غير معروف» فقط.');
+                }
+            } elseif (filled($data['lead_source_referrer_name'] ?? null)
+                || in_array($data['lead_source_referrer_unknown'] ?? false, [true, 1, '1'], true)) {
+                $validator->errors()->add('lead_source_referrer_name', 'تُسجل بيانات الشخص المُحيل مع مصادر الإحالة من شخص فقط.');
+            }
+        });
+
+        $validated = $validator->validate();
+
+        return [
+            'lead_source_id' => isset($validated['lead_source_id']) ? (int) $validated['lead_source_id'] : null,
+            'lead_source_other' => $validated['lead_source_other'] ?? null,
+            'lead_source_referrer_name' => $validated['lead_source_referrer_name'] ?? null,
+            'lead_source_referrer_unknown' => (bool) ($validated['lead_source_referrer_unknown'] ?? false),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array{lead_source_id: ?int, lead_source_other: ?string, lead_source_referrer_name: ?string, lead_source_referrer_unknown: bool}
+     */
+    private function validateLeadSourceForUpdate(Department $department, Model $customer, array $data): array
+    {
+        $sourceClass = $department === Department::Rental ? RentalLeadSource::class : ResaleLeadSource::class;
+        $sourceTable = $sourceClass::query()->getModel()->getTable();
+        $editable = ['lead_source_id', 'lead_source_other', 'lead_source_referrer_name', 'lead_source_referrer_unknown'];
+
+        $referrerDetailsTouched = (bool) ($data['lead_source_referrer_details_touched'] ?? false);
+        $leadSourceDetailsTouched = (bool) ($data['lead_source_details_touched'] ?? false);
+        if (isset($data['lead_source_referrer_name']) && is_string($data['lead_source_referrer_name'])) {
+            $data['lead_source_referrer_name'] = trim($data['lead_source_referrer_name']);
+        }
+        $submitted = array_intersect_key($data, array_flip($editable));
+        $referrerFieldsSubmitted = array_key_exists('lead_source_referrer_name', $submitted)
+            || array_key_exists('lead_source_referrer_unknown', $submitted);
+        $referrerDetailsChanged = $referrerDetailsTouched || $referrerFieldsSubmitted;
+        $leadSourceDetailsChanged = $leadSourceDetailsTouched || array_key_exists('lead_source_other', $submitted);
+        $merged = array_replace(
+            array_intersect_key($customer->getAttributes(), array_flip($editable)),
+            $submitted,
+        );
+
+        $sourceChanged = array_key_exists('lead_source_id', $submitted)
+            && (string) ($merged['lead_source_id'] ?? '') !== (string) ($customer->lead_source_id ?? '');
+        $selectedSource = ! empty($merged['lead_source_id'])
+            ? $sourceClass::query()->find($merged['lead_source_id'])
+            : null;
+        $sourceType = $selectedSource?->type;
+        $sourceNeedsDetails = $this->leadSourceNeedsDetails($selectedSource);
+
+        if ($sourceChanged) {
+            $merged['lead_source_other'] = $sourceNeedsDetails
+                ? ($submitted['lead_source_other'] ?? null)
+                : null;
+            $merged['lead_source_referrer_name'] = $sourceType === LeadSourceType::PersonReferral
+                ? ($submitted['lead_source_referrer_name'] ?? null)
+                : null;
+            $merged['lead_source_referrer_unknown'] = $sourceType === LeadSourceType::PersonReferral
+                ? ($submitted['lead_source_referrer_unknown'] ?? false)
+                : false;
+        } elseif ($sourceType === LeadSourceType::PersonReferral && $referrerDetailsChanged) {
+            $merged['lead_source_referrer_name'] = $submitted['lead_source_referrer_name'] ?? null;
+            $merged['lead_source_referrer_unknown'] = $submitted['lead_source_referrer_unknown'] ?? false;
+        } elseif ($sourceType !== LeadSourceType::PersonReferral) {
+            $merged['lead_source_referrer_name'] = null;
+            $merged['lead_source_referrer_unknown'] = false;
+        }
+
+        if (! $sourceNeedsDetails) {
+            $merged['lead_source_other'] = null;
+        }
+
+        $validator = Validator::make($merged, [
+            'lead_source_id' => ['nullable', 'integer', Rule::exists($sourceTable, 'id')],
+            'lead_source_other' => ['nullable', 'string', 'max:255'],
+            'lead_source_referrer_name' => ['nullable', 'string', 'max:255'],
+            'lead_source_referrer_unknown' => ['nullable', 'boolean'],
+        ]);
+
+        $validator->after(function ($validator) use ($sourceClass, $merged, $submitted, $sourceChanged, $leadSourceDetailsChanged, $referrerDetailsChanged): void {
+            $sourceId = $merged['lead_source_id'] ?? null;
+            $source = $sourceId ? $sourceClass::query()->find($sourceId) : null;
+            if ($sourceId && (! $source
+                || ($sourceChanged && (! $source->is_active || ! $source->type->isSelectableForNewRequests())))) {
+                $validator->errors()->add('lead_source_id', 'مصدر الوصول غير متاح للاستخدام.');
+            }
+            $sourceNeedsDetails = $this->leadSourceNeedsDetails($source);
+            $detailsRequiredNow = $source?->type === LeadSourceType::Other
+                || ($source?->requires_details && ($sourceChanged || $leadSourceDetailsChanged));
+            if ($detailsRequiredNow && empty($merged['lead_source_other'])) {
+                $message = $source?->type === LeadSourceType::Other
+                    ? 'اكتب مصدر الوصول عند اختيار «أخرى».'
+                    : 'اكتب اسم المنصة أو تفاصيل مصدر الوصول.';
+                $validator->errors()->add('lead_source_other', $message);
+            }
+            if (! $sourceNeedsDetails && ! empty($merged['lead_source_other'])) {
+                $validator->errors()->add('lead_source_other', 'تُستخدم هذه التفاصيل فقط مع المصادر التي تتطلب توضيحًا.');
+            }
+            $validateReferrerDetails = $source?->type === LeadSourceType::PersonReferral
+                && ($sourceChanged || $referrerDetailsChanged);
+            if ($validateReferrerDetails) {
+                $hasName = filled($merged['lead_source_referrer_name'] ?? null);
+                $isUnknown = in_array($merged['lead_source_referrer_unknown'] ?? false, [true, 1, '1'], true);
+                if (! $hasName && ! $isUnknown) {
+                    $validator->errors()->add('lead_source_referrer_name', 'أدخل اسم الشخص المُحيل أو اختر «الاسم غير معروف».');
+                } elseif ($hasName && $isUnknown) {
+                    $validator->errors()->add('lead_source_referrer_name', 'اختر اسم الشخص المُحيل أو «الاسم غير معروف» فقط.');
+                }
+            } elseif ($source?->type !== LeadSourceType::PersonReferral
+                && (filled($submitted['lead_source_referrer_name'] ?? null) || in_array($submitted['lead_source_referrer_unknown'] ?? false, [true, 1, '1'], true))) {
+                $validator->errors()->add('lead_source_referrer_name', 'تُسجل بيانات الشخص المُحيل مع مصادر الإحالة من شخص فقط.');
+            }
+        });
+
+        $validated = $validator->validate();
+
+        return [
+            'lead_source_id' => isset($validated['lead_source_id']) ? (int) $validated['lead_source_id'] : null,
+            'lead_source_other' => $validated['lead_source_other'] ?? null,
+            'lead_source_referrer_name' => $validated['lead_source_referrer_name'] ?? null,
+            'lead_source_referrer_unknown' => (bool) ($validated['lead_source_referrer_unknown'] ?? false),
+        ];
+    }
+
+    private function leadSourceNeedsDetails(?Model $source): bool
+    {
+        return $source !== null && ($source->type === LeadSourceType::Other || (bool) $source->requires_details);
     }
 
     /** @param class-string<Model> $customerClass */

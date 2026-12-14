@@ -198,17 +198,9 @@ class RequestLifecycleTest extends TestCase
             'phone' => '01012345678',
             'phone_country' => 'EG',
         ]);
-        $otherSource = RentalLeadSource::query()->where('type', 'other')->firstOrFail();
-        $normalSource = RentalLeadSource::query()
-            ->where('type', 'awareness')
-            ->where('requires_details', false)
-            ->where('is_active', true)
-            ->firstOrFail();
         $request = app(RequestService::class)->create($manager, Department::Rental, [
             'customer_id' => $customer->id,
             'area_id' => RentalArea::query()->firstOrFail()->id,
-            'lead_source_id' => $otherSource->id,
-            'lead_source_other' => 'إحالة خاصة',
             'next_follow_up_at' => now()->addDay()->toDateTimeString(),
             'unit_type' => 'other',
             'unit_type_other' => 'وحدة بحديقة داخلية',
@@ -219,19 +211,16 @@ class RequestLifecycleTest extends TestCase
 
         $service->updateDetails($manager, Department::Rental, $request->id, ['notes' => 'تعديل ملاحظة فقط']);
         $request->refresh();
-        $this->assertSame('إحالة خاصة', $request->lead_source_other);
         $this->assertSame('وحدة بحديقة داخلية', $request->unit_type_other);
         $this->assertSame('تشطيب خاص', $request->finishing_other);
 
         $service->updateDetails($manager, Department::Rental, $request->id, [
             'unit_type' => 'apartment',
             'finishing' => 'tiles',
-            'lead_source_id' => $normalSource->id,
         ]);
         $request->refresh();
         $this->assertNull($request->unit_type_other);
         $this->assertNull($request->finishing_other);
-        $this->assertNull($request->lead_source_other);
     }
 
     public function test_successful_resale_deal_starts_independent_customer_follow_up(): void

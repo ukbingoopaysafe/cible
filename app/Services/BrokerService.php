@@ -48,6 +48,8 @@ class BrokerService
         }
         $attributes = Validator::make($data, [
             'name' => ['required', 'string', 'max:255'],
+            'nationality' => ['nullable', 'string', 'max:100'],
+            'dealing_method' => ['nullable', 'string', 'max:2000'],
             'phones' => ['sometimes', 'array'],
             'phones.*.phone' => ['nullable', 'string', 'max:40'],
             'phones.*.phone_country' => ['nullable', 'string', 'size:2'],
@@ -57,6 +59,8 @@ class BrokerService
         ])->validate();
 
         $attributes['name'] = trim($attributes['name']);
+        $attributes['nationality'] = filled($attributes['nationality'] ?? null) ? trim((string) $attributes['nationality']) : null;
+        $attributes['dealing_method'] = filled($attributes['dealing_method'] ?? null) ? trim((string) $attributes['dealing_method']) : null;
         if ($attributes['name'] === '') {
             throw ValidationException::withMessages(['name' => 'اسم الوسيط مطلوب.']);
         }
@@ -73,6 +77,8 @@ class BrokerService
 
         $after = [
             'name' => $attributes['name'],
+            'nationality' => array_key_exists('nationality', $data) ? $attributes['nationality'] : $broker->nationality,
+            'dealing_method' => array_key_exists('dealing_method', $data) ? $attributes['dealing_method'] : $broker->dealing_method,
             'phones' => $this->auditPhoneRows($phones),
         ];
         if ($before === $after) {
@@ -98,6 +104,8 @@ class BrokerService
 
         return DB::transaction(function () use ($broker, $phones, $after, $before, $actor, $department): Model {
             $broker->name = $after['name'];
+            $broker->nationality = $after['nationality'];
+            $broker->dealing_method = $after['dealing_method'];
             $broker->save();
             $this->contactPhoneNumbers->replaceFor($broker, $phones);
             AuditEvent::query()->create([
@@ -192,6 +200,8 @@ class BrokerService
         $this->authorizeDepartment($actor, $department);
         $attributes = Validator::make($data, [
             'name' => ['required', 'string', 'max:255'],
+            'nationality' => ['nullable', 'string', 'max:100'],
+            'dealing_method' => ['nullable', 'string', 'max:2000'],
             'phones' => ['sometimes', 'array'],
             'phones.*.phone' => ['nullable', 'string', 'max:40'],
             'phones.*.phone_country' => ['nullable', 'string', 'size:2'],
@@ -201,6 +211,8 @@ class BrokerService
         ])->validate();
 
         $attributes['name'] = trim($attributes['name']);
+        $attributes['nationality'] = filled($attributes['nationality'] ?? null) ? trim((string) $attributes['nationality']) : null;
+        $attributes['dealing_method'] = filled($attributes['dealing_method'] ?? null) ? trim((string) $attributes['dealing_method']) : null;
         if ($attributes['name'] === '') {
             throw ValidationException::withMessages(['name' => 'اسم الوسيط مطلوب.']);
         }
@@ -217,6 +229,8 @@ class BrokerService
         $broker = new $brokerClass;
         $phones = $this->contactPhoneNumbers->prepareFor($broker, $this->phoneRows($attributes), required: false);
         $broker->name = $attributes['name'];
+        $broker->nationality = $attributes['nationality'];
+        $broker->dealing_method = $attributes['dealing_method'];
 
         return DB::transaction(function () use ($broker, $phones, $department, $actor): Model {
             $broker->save();
@@ -302,11 +316,13 @@ class BrokerService
         ]];
     }
 
-    /** @return array{name: string, phones: array<int, array{phone_e164: string, phone_country: string, is_primary: bool, sort_order: int}>} */
+    /** @return array{name: string, nationality: ?string, dealing_method: ?string, phones: array<int, array{phone_e164: string, phone_country: string, is_primary: bool, sort_order: int}>} */
     public function auditValues(Model $broker): array
     {
         return [
             'name' => $broker->name,
+            'nationality' => $broker->nationality,
+            'dealing_method' => $broker->dealing_method,
             'phones' => $broker->phoneNumbers()->reorder()->orderBy('sort_order')->orderBy('id')->get()->map(fn (Model $phone): array => [
                 'phone_e164' => $phone->phone_e164,
                 'phone_country' => $phone->phone_country,

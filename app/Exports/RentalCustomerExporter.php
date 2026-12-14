@@ -29,6 +29,14 @@ class RentalCustomerExporter extends Exporter
                 ->state(fn (Model $record): string => static::additionalPhones($record->phoneNumbers))
                 ->formatStateUsing(fn (mixed $state): mixed => static::safeText($state)),
             static::textColumn('nationality', 'الجنسية'),
+            static::textColumn('leadSource.name', 'مصدر الوصول'),
+            static::textColumn('lead_source_other', 'تفصيل مصدر الوصول'),
+            ExportColumn::make('lead_source_referrer_export')
+                ->label('الشخص المُحيل')
+                ->state(fn (Model $record): string => filled($record->lead_source_referrer_name)
+                    ? (string) $record->lead_source_referrer_name
+                    : ($record->lead_source_referrer_unknown ? 'غير معروف' : ''))
+                ->formatStateUsing(fn (mixed $state): mixed => static::safeText($state)),
             static::timestampColumn('created_at', 'تاريخ التسجيل'),
         ];
     }
@@ -40,7 +48,7 @@ class RentalCustomerExporter extends Exporter
 
     public static function modifyQuery(Builder $query): Builder
     {
-        return $query->with('phoneNumbers');
+        return $query->with(['phoneNumbers', 'leadSource']);
     }
 
     public static function getCompletedNotificationBody(Export $export): string

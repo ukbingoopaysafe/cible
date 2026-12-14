@@ -32,6 +32,7 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Hidden;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -102,6 +103,7 @@ final class RequestFormSchema
                                 }),
                             ContactPhonesField::make(required: true),
                             TextInput::make('nationality')->label('الجنسية')->maxLength(100),
+                            ...LeadSourceFormFields::make($sourceClass),
                             Checkbox::make('reviewed_similar_names')
                                 ->label('تأكيد: هذا عميل مختلف رغم تشابه الاسم.')
                                 ->visible(fn (Get $get): bool => app(CustomerService::class)->hasSimilarNames(
@@ -160,6 +162,23 @@ final class RequestFormSchema
                             );
                         })
                         ->live(),
+                    Placeholder::make('broker_dealing_method_preview')
+                        ->label('بيانات التعامل مع الوسيط')
+                        ->content(function (Get $get) use ($brokerClass): string {
+                            $broker = filled($get('broker_id')) ? $brokerClass::query()->find($get('broker_id')) : null;
+                            if (! $broker) {
+                                return '—';
+                            }
+
+                            $parts = array_filter([
+                                filled($broker->nationality) ? "الجنسية: {$broker->nationality}" : null,
+                                filled($broker->dealing_method) ? "طريقة التعامل: {$broker->dealing_method}" : null,
+                            ]);
+
+                            return $parts !== [] ? implode(' | ', $parts) : 'لم تُسجل طريقة تعامل أو جنسية لهذا الوسيط بعد.';
+                        })
+                        ->visible(fn (Get $get): bool => filled($get('broker_id')))
+                        ->columnSpanFull(),
                     Select::make('contact_party')
                         ->label('جهة الاتصال')
                         ->options($contactOptions)
@@ -194,87 +213,7 @@ final class RequestFormSchema
                         ->createOptionAction(fn ($action) => $action->visible(
                             fn (): bool => auth()->user()?->is_company_manager || (bool) auth()->user()?->canAddRentalAreas()
                         )),
-                    Hidden::make('lead_source_referrer_details_touched')->default(false),
-                    Hidden::make('lead_source_details_touched')->default(false),
-                    Hidden::make('lead_source_selection_changed')->default(false)->dehydrated(false),
-                    Select::make('lead_source_id')
-                        ->label('مصدر الوصول')
-                        ->options(fn (Get $get): array => $sourceClass::query()
-                            ->where(function ($query) use ($editing, $get): void {
-                                $query->where(function ($query): void {
-                                    $query->where('is_active', true)->whereIn('type', [
-                                        LeadSourceType::Awareness->value,
-                                        LeadSourceType::PersonReferral->value,
-                                        LeadSourceType::Other->value,
-                                    ]);
-                                });
-                                if ($editing && filled($get('lead_source_id'))) {
-                                    $query->orWhere($query->getModel()->getQualifiedKeyName(), $get('lead_source_id'));
-                                }
-                            })
-                            ->orderBy('name')->pluck('name', 'id')->all())
-                        ->searchable()
-                        ->live()
-                        ->afterStateUpdated(function (Set $set): void {
-                            $set('lead_source_other', null);
-                            $set('lead_source_details_touched', false);
-                            $set('lead_source_referrer_name', null);
-                            $set('lead_source_referrer_unknown', false);
-                            $set('lead_source_referrer_details_touched', false);
-                            $set('lead_source_selection_changed', true);
-                        }),
-                    TextInput::make('lead_source_other')
-                        ->label(fn (Get $get): string => self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::Other
-                            ? 'توضيح مصدر الوصول'
-                            : 'المنصة أو تفاصيل مصدر الوصول')
-                        ->maxLength(255)
-                        ->visible(fn (Get $get): bool => self::selectedLeadSourceNeedsDetails($sourceClass, $get))
-                        ->required(function (Get $get) use ($sourceClass, $editing): bool {
-                            if (! self::selectedLeadSourceNeedsDetails($sourceClass, $get)) {
-                                return false;
-                            }
-
-                            $sourceType = self::selectedLeadSourceType($sourceClass, $get);
-
-                            return ! $editing
-                                || $sourceType === LeadSourceType::Other
-                                || filled($get('lead_source_other'))
-                                || (bool) $get('lead_source_selection_changed')
-                                || (bool) $get('lead_source_details_touched');
-                        })
-                        ->dehydrated(fn (Get $get): bool => ! $editing
-                            || self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::Other
-                            || (bool) $get('lead_source_selection_changed')
-                            || (bool) $get('lead_source_details_touched'))
-                        ->dehydratedWhenHidden()
-                        ->afterStateUpdated(function (Set $set): void {
-                            $set('lead_source_details_touched', true);
-                        }),
-                    TextInput::make('lead_source_referrer_name')
-                        ->label('اسم الشخص المُحيل')
-                        ->maxLength(255)
-                        ->live(debounce: 400)
-                        ->visible(fn (Get $get): bool => self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::PersonReferral)
-                        ->dehydrated(fn (Get $get): bool => self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::PersonReferral && (! $editing || (bool) $get('lead_source_referrer_details_touched') || (bool) $get('lead_source_selection_changed')))
-                        ->dehydratedWhenHidden()
-                        ->afterStateUpdated(function ($state, Set $set): void {
-                            if (filled($state)) {
-                                $set('lead_source_referrer_unknown', false);
-                            }
-                            $set('lead_source_referrer_details_touched', true);
-                        }),
-                    Checkbox::make('lead_source_referrer_unknown')
-                        ->label('الاسم غير معروف')
-                        ->live()
-                        ->visible(fn (Get $get): bool => self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::PersonReferral)
-                        ->dehydrated(fn (Get $get): bool => self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::PersonReferral && (! $editing || (bool) $get('lead_source_referrer_details_touched') || (bool) $get('lead_source_selection_changed')))
-                        ->dehydratedWhenHidden()
-                        ->afterStateUpdated(function ($state, Set $set): void {
-                            if ($state) {
-                                $set('lead_source_referrer_name', null);
-                            }
-                            $set('lead_source_referrer_details_touched', true);
-                        }),
+                    ...LeadSourceFormFields::make($sourceClass, $editing),
                     ...(! $editing ? [Select::make('owner_user_id')
                         ->label('الموظف المسؤول')
                         ->options(function () use ($department): array {
@@ -456,29 +395,57 @@ final class RequestFormSchema
                         ->url(fn (?Model $record): ?string => ($phone = self::brokerPrimaryPhone($record)) ? "tel:{$phone}" : null)
                         ->extraAttributes(['class' => 'font-mono text-primary-600 dark:text-primary-400', 'dir' => 'ltr'])
                         ->visible(fn (?Model $record): bool => filled($record?->broker_id) || filled($record?->broker_name_snapshot)),
+                    TextEntry::make('broker.nationality')
+                        ->label('جنسية الوسيط')
+                        ->placeholder('—')
+                        ->visible(fn (?Model $record): bool => filled($record?->broker?->nationality)),
+                    TextEntry::make('broker.dealing_method')
+                        ->label('طريقة التعامل مع الوسيط')
+                        ->placeholder('—')
+                        ->columnSpanFull()
+                        ->visible(fn (?Model $record): bool => filled($record?->broker?->dealing_method)),
                     TextEntry::make('area_location')
                         ->label('المنطقة والمحافظة')
                         ->icon('heroicon-m-map-pin')
                         ->state(fn (?Model $record): string => $record?->area ? "{$record->area->governorate} — {$record->area->name}" : '—')
                         ->placeholder('—'),
                     TextEntry::make('leadSource.name')
-                        ->label('مصدر الوصول')
+                        ->label('مصدر وصول الطلب')
                         ->icon('heroicon-m-arrow-trending-up')
                         ->placeholder('—'),
                     TextEntry::make('lead_source_other')
                         ->label(fn (?Model $record): string => $record?->leadSource?->type === LeadSourceType::Other
-                            ? 'توضيح مصدر الوصول'
-                            : 'المنصة أو تفاصيل مصدر الوصول')
+                            ? 'توضيح مصدر وصول الطلب'
+                            : 'المنصة أو تفاصيل مصدر وصول الطلب')
                         ->placeholder('—')
                         ->visible(fn (?Model $record): bool => filled($record?->lead_source_other)),
                     TextEntry::make('lead_source_referrer_display')
-                        ->label('الشخص المُحيل')
+                        ->label('الشخص المُحيل (الطلب)')
                         ->state(fn (?Model $record): string => match (true) {
                             filled($record?->lead_source_referrer_name) => (string) $record->lead_source_referrer_name,
                             $record?->lead_source_referrer_unknown === true => 'الاسم غير معروف',
                             default => 'لم يُسجل',
                         })
                         ->visible(fn (?Model $record): bool => $record?->leadSource?->type === LeadSourceType::PersonReferral),
+                    TextEntry::make('customer.leadSource.name')
+                        ->label('مصدر وصول العميل')
+                        ->icon('heroicon-m-user-plus')
+                        ->placeholder('—')
+                        ->visible(fn (?Model $record): bool => filled($record?->customer?->lead_source_id)),
+                    TextEntry::make('customer.lead_source_other')
+                        ->label(fn (?Model $record): string => $record?->customer?->leadSource?->type === LeadSourceType::Other
+                            ? 'توضيح مصدر وصول العميل'
+                            : 'تفاصيل مصدر وصول العميل')
+                        ->placeholder('—')
+                        ->visible(fn (?Model $record): bool => filled($record?->customer?->lead_source_other)),
+                    TextEntry::make('customer_lead_source_referrer_display')
+                        ->label('الشخص المُحيل (العميل)')
+                        ->state(fn (?Model $record): string => match (true) {
+                            filled($record?->customer?->lead_source_referrer_name) => (string) $record->customer->lead_source_referrer_name,
+                            $record?->customer?->lead_source_referrer_unknown === true => 'الاسم غير معروف',
+                            default => 'لم يُسجل',
+                        })
+                        ->visible(fn (?Model $record): bool => $record?->customer?->leadSource?->type === LeadSourceType::PersonReferral),
                 ])
                 ->columns(['default' => 1, 'sm' => 2]),
         ];
@@ -931,36 +898,6 @@ final class RequestFormSchema
             ->first(fn (mixed $phone): bool => (bool) data_get($phone, 'is_primary'));
 
         return data_get($snapshot, 'phone_e164') ?: $record?->broker_phone_snapshot;
-    }
-
-    /** @param class-string<Model> $sourceClass */
-    private static function selectedLeadSourceType(string $sourceClass, Get $get): ?LeadSourceType
-    {
-        if (blank($get('lead_source_id'))) {
-            return null;
-        }
-
-        $type = $sourceClass::query()->whereKey($get('lead_source_id'))->value('type');
-
-        if ($type instanceof LeadSourceType) {
-            return $type;
-        }
-
-        return is_string($type) ? LeadSourceType::tryFrom($type) : null;
-    }
-
-    /** @param class-string<Model> $sourceClass */
-    private static function selectedLeadSourceNeedsDetails(string $sourceClass, Get $get): bool
-    {
-        if (self::selectedLeadSourceType($sourceClass, $get) === LeadSourceType::Other) {
-            return true;
-        }
-
-        if (blank($get('lead_source_id'))) {
-            return false;
-        }
-
-        return (bool) $sourceClass::query()->whereKey($get('lead_source_id'))->value('requires_details');
     }
 
     private static function enumValue(mixed $state): ?string

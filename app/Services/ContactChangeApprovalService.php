@@ -127,7 +127,11 @@ final class ContactChangeApprovalService
 
             $department = $request->department;
             $this->assertSubjectDepartment($subject, $department);
-            $subject = $subject->newQuery()->withTrashed()->lockForUpdate()->findOrFail($subject->getKey());
+            $subjectQuery = $subject->newQuery();
+            if (method_exists($subject, 'trashed')) {
+                $subjectQuery->withTrashed();
+            }
+            $subject = $subjectQuery->lockForUpdate()->findOrFail($subject->getKey());
 
             if ($approved) {
                 $current = $this->snapshot($subject);
@@ -264,11 +268,15 @@ final class ContactChangeApprovalService
             ->all();
 
         if ($subject instanceof RentalCustomer || $subject instanceof ResaleCustomer) {
-            app(CustomerService::class)->update($actor, $department, (int) $subject->getKey(), [
+            app(CustomerService::class)->update($actor, $department, (int) $subject->getKey(), array_filter([
                 'name' => $after['name'] ?? '',
                 'nationality' => $after['nationality'] ?? null,
                 'phones' => $phones,
-            ], $request->reviewed_similar_names);
+                'lead_source_id' => $after['lead_source_id'] ?? null,
+                'lead_source_other' => $after['lead_source_other'] ?? null,
+                'lead_source_referrer_name' => $after['lead_source_referrer_name'] ?? null,
+                'lead_source_referrer_unknown' => $after['lead_source_referrer_unknown'] ?? null,
+            ], static fn (mixed $v, string $k): bool => in_array($k, ['name', 'nationality', 'phones'], true) || array_key_exists($k, $after), ARRAY_FILTER_USE_BOTH), $request->reviewed_similar_names);
 
             return;
         }
@@ -276,6 +284,8 @@ final class ContactChangeApprovalService
         if ($subject instanceof RentalBroker || $subject instanceof ResaleBroker) {
             app(BrokerService::class)->update($actor, $department, (int) $subject->getKey(), [
                 'name' => $after['name'] ?? '',
+                'nationality' => $after['nationality'] ?? null,
+                'dealing_method' => $after['dealing_method'] ?? null,
                 'phones' => $phones,
             ], $request->reviewed_similar_names);
 

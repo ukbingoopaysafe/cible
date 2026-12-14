@@ -10,7 +10,7 @@ class RentalBroker extends Model
 {
     use HasContactPhoneNumbers;
 
-    protected $fillable = ['name'];
+    protected $fillable = ['name', 'nationality', 'dealing_method'];
 
     public function requests(): HasMany
     {

@@ -236,9 +236,6 @@ class RecommendationService
             if (! $recommendation) {
                 throw ValidationException::withMessages(['recommendation_id' => 'الترشيح المختار لا يخص هذا الطلب.']);
             }
-            if (! $recommendation->inspections()->exists()) {
-                throw ValidationException::withMessages(['recommendation_id' => 'سجل فحص الشقة للوحدة قبل تحديد معاينة العميل.']);
-            }
         }
 
         return DB::transaction(function () use ($actor, $department, $requestId, $validated): Model {

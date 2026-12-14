@@ -49,16 +49,13 @@ class RecommendationWorkflowTest extends TestCase
         ]);
         $service->updateRecommendationStatus($manager, Department::Rental, $recommendation->id, 'shared');
 
-        try {
-            $service->scheduleViewing($manager, Department::Rental, $request->id, [
-                'recommendation_id' => $recommendation->id,
-                'scheduled_at' => now()->addDays(2)->toDateTimeString(),
-            ]);
-            $this->fail('A linked viewing must require a field inspection first.');
-        } catch (ValidationException $exception) {
-            $this->assertSame('سجل فحص الشقة للوحدة قبل تحديد معاينة العميل.', $exception->errors()['recommendation_id'][0]);
-            $this->assertDatabaseCount('rental_viewings', 0);
-        }
+        // Scheduling a viewing linked to a recommendation is allowed without a prior field inspection.
+        $viewingWithoutInspection = $service->scheduleViewing($manager, Department::Rental, $request->id, [
+            'recommendation_id' => $recommendation->id,
+            'scheduled_at' => now()->addDays(2)->toDateTimeString(),
+        ]);
+        $this->assertSame($recommendation->id, $viewingWithoutInspection->recommendation_id);
+        $this->assertDatabaseCount('rental_viewings', 1);
 
         $service->recordInspection($manager, Department::Rental, $recommendation->id, [
             'field_representative_name' => 'مندوب ميداني',

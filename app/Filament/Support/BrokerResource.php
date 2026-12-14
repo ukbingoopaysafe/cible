@@ -105,6 +105,20 @@ abstract class BrokerResource extends Resource
                     ->state(fn (Model $record): ?string => PhoneCountries::display($record->primaryPhone()?->phone_country))
                     ->placeholder('—')
                     ->toggleable(),
+                TextColumn::make('nationality')
+                    ->label('الجنسية')
+                    ->placeholder('—')
+                    ->searchable()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('dealing_method')
+                    ->label('طريقة التعامل')
+                    ->placeholder('—')
+                    ->wrap()
+                    ->limit(60)
+                    ->tooltip(fn (Model $record): ?string => $record->dealing_method)
+                    ->searchable()
+                    ->toggleable(),
                 TextColumn::make('requests_count')->label('عدد الطلبات')->sortable()->toggleable(),
                 TextColumn::make('created_at')->label('تاريخ التسجيل')->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))->html()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
@@ -178,6 +192,8 @@ abstract class BrokerResource extends Resource
                     ))
                     ->fillForm(fn (Model $record): array => [
                         'name' => $record->name,
+                        'nationality' => $record->nationality,
+                        'dealing_method' => $record->dealing_method,
                         'record_snapshot' => json_encode(app(BrokerService::class)->auditValues($record), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     ] + ContactPhonesField::fromContact($record))
                     ->action(function (Model $record, array $data, Schema $schema): void {
