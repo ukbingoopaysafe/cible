@@ -31,4 +31,5 @@ scratch/
 /graphify-out/
 /.worktrees/
 .agents/skills/ui-ux-pro-max/scripts/__pycache__/
+.agents/skills/design-director/
 
