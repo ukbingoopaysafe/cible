@@ -68,19 +68,29 @@ class OperationalRequestsOverview extends StatsOverviewWidget
             $now = now();
 
             $stats[] = Stat::make($department->label().' • طلبات نشطة', (clone $activeQuery)->count())
+                ->icon('heroicon-o-bolt')
                 ->color('primary')
+                ->extraAttributes(['data-stat-tone' => 'primary'])
                 ->url($requestResource::getUrl().'?filters[status][value]='.RequestStatus::Active->value);
             $stats[] = Stat::make($department->label().' • متابعات متأخرة', (clone $activeQuery)->where('next_follow_up_at', '<', $now)->count())
+                ->icon('heroicon-o-exclamation-triangle')
                 ->color('danger')
+                ->extraAttributes(['data-stat-tone' => 'danger'])
                 ->url($requestResource::getUrl().'?filters[follow_up_window][value]=overdue');
             $stats[] = Stat::make($department->label().' • متابعات اليوم', (clone $activeQuery)->whereBetween('next_follow_up_at', [$now, $now->copy()->endOfDay()])->count())
+                ->icon('heroicon-o-clock')
                 ->color('warning')
+                ->extraAttributes(['data-stat-tone' => 'warning'])
                 ->url($requestResource::getUrl().'?filters[follow_up_window][value]=today');
             $stats[] = Stat::make($department->label().' • بانتظار ربط عميل', (clone $activeQuery)->whereNull('customer_id')->count())
+                ->icon('heroicon-o-user-plus')
                 ->color('info')
+                ->extraAttributes(['data-stat-tone' => 'info'])
                 ->url($requestResource::getUrl().'?filters[status][value]='.RequestStatus::Active->value.'&filters[customer_link][value]=unlinked');
             $stats[] = Stat::make($department->label().' • متوقفة مؤقتًا', (clone $baseQuery)->where('status', RequestStatus::Paused->value)->count())
+                ->icon('heroicon-o-pause-circle')
                 ->color('gray')
+                ->extraAttributes(['data-stat-tone' => 'gray'])
                 ->url($requestResource::getUrl().'?filters[status][value]='.RequestStatus::Paused->value);
             $customerFollowUpQuery = $customerFollowUpClass::query()
                 ->whereNotNull('category')
@@ -88,10 +98,14 @@ class OperationalRequestsOverview extends StatsOverviewWidget
                     ->whereNull('legacy_customer_id')
                     ->orWhereDoesntHave('customer.requests'));
             $stats[] = Stat::make($department->label().' • متابعة العميل (متأخرة)', (clone $customerFollowUpQuery)->where('next_follow_up_at', '<', $now)->count())
+                ->icon('heroicon-o-bell-alert')
                 ->color('danger')
+                ->extraAttributes(['data-stat-tone' => 'danger'])
                 ->url($customerFollowUpResource::getUrl().'?filters[urgency][value]=overdue');
             $stats[] = Stat::make($department->label().' • متابعة العميل (اليوم)', (clone $customerFollowUpQuery)->whereBetween('next_follow_up_at', [$now, $now->copy()->endOfDay()])->count())
+                ->icon('heroicon-o-calendar-days')
                 ->color('warning')
+                ->extraAttributes(['data-stat-tone' => 'warning'])
                 ->url($customerFollowUpResource::getUrl().'?filters[urgency][value]=today');
         }
 
