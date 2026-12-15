@@ -1268,4 +1268,15 @@ class FilamentUiAccessTest extends TestCase
             ->test(ListRentalRequests::class)
             ->assertCanSeeTableRecords([$activeRequest, $closedRequest]);
     }
+
+    public function test_tables_use_global_pagination_options_from_10_to_500(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $manager->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+
+        foreach ([ListRentalRequests::class, ListRentalCustomers::class] as $pageClass) {
+            $component = Livewire::actingAs($manager)->test($pageClass);
+            $this->assertSame([10, 25, 50, 100, 250, 500], $component->instance()->getTable()->getPaginationPageOptions());
+        }
+    }
 }

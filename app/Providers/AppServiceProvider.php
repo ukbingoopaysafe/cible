@@ -67,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
 
         Table::configureUsing(
             static fn (Table $table): Table => $table
+                ->paginationPageOptions([10, 25, 50, 100, 250, 500])
                 ->persistFiltersInSession()
                 ->persistColumnsInSession()
                 ->persistSortInSession()
