@@ -154,6 +154,34 @@ abstract class SectionRequestResource extends Resource
         };
     }
 
+    public static function stageDisplay(Model $record, Department $department): string
+    {
+        if ($record->status === RequestStatus::Closed) {
+            return match ($record->outcome) {
+                RequestOutcome::Successful => 'صفقة ناجحة',
+                RequestOutcome::Unsuccessful => 'صفقة غير ناجحة',
+                default => 'مغلق',
+            };
+        }
+
+        $value = $record->stage instanceof \BackedEnum ? $record->stage->value : (string) $record->stage;
+
+        return RequestFormSchema::stageOptions($department)[$value] ?? $value;
+    }
+
+    public static function stageBadgeColor(Model $record): string
+    {
+        if ($record->status === RequestStatus::Closed) {
+            return match ($record->outcome) {
+                RequestOutcome::Successful => 'success',
+                RequestOutcome::Unsuccessful => 'danger',
+                default => 'gray',
+            };
+        }
+
+        return static::getStageColor($record->stage);
+    }
+
     public static function getStageColor(RentalRequestStage|ResaleRequestStage|string|null $stage): string
     {
         $value = $stage instanceof \BackedEnum ? $stage->value : (string) $stage;
@@ -327,8 +355,8 @@ abstract class SectionRequestResource extends Resource
                 TextColumn::make('stage')
                     ->label('المرحلة')
                     ->badge()
-                    ->formatStateUsing(fn ($state): string => RequestFormSchema::stageOptions(static::department())[$state instanceof \BackedEnum ? $state->value : $state] ?? (string) $state)
-                    ->color(fn ($state): string => static::getStageColor($state))
+                    ->formatStateUsing(fn ($state, Model $record): string => static::stageDisplay($record, static::department()))
+                    ->color(fn ($state, Model $record): string => static::stageBadgeColor($record))
                     ->toggleable(),
                 TextColumn::make('status')
                     ->label('الحالة')
@@ -384,7 +412,31 @@ abstract class SectionRequestResource extends Resource
                         ->pluck('name', 'id')
                         ->all())
                     ->searchable(),
-                SelectFilter::make('stage')->label('المرحلة')->options(RequestFormSchema::stageOptions(static::department())),
+                SelectFilter::make('stage')
+                    ->label('المرحلة')
+                    ->options([
+                        ...RequestFormSchema::stageOptions(static::department()),
+                        'closed_successful' => 'صفقة ناجحة',
+                        'closed_unsuccessful' => 'صفقة غير ناجحة',
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        $value = $data['value'] ?? null;
+                        if (blank($value)) {
+                            return $query;
+                        }
+
+                        return match ($value) {
+                            'closed_successful' => $query
+                                ->where('status', RequestStatus::Closed->value)
+                                ->where('outcome', RequestOutcome::Successful->value),
+                            'closed_unsuccessful' => $query
+                                ->where('status', RequestStatus::Closed->value)
+                                ->where('outcome', RequestOutcome::Unsuccessful->value),
+                            default => $query
+                                ->where('status', '!=', RequestStatus::Closed->value)
+                                ->where('stage', $value),
+                        };
+                    }),
                 SelectFilter::make('client_category')->label('نوع العميل')->options(RequestClientCategory::options()),
                 SelectFilter::make('follow_up_window')
                     ->label('موعد المتابعة')

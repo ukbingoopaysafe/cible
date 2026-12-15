@@ -685,8 +685,8 @@ final class RequestFormSchema
                     TextEntry::make('stage')
                         ->label('المرحلة')
                         ->badge()
-                        ->color('primary')
-                        ->formatStateUsing(fn ($state): string => $stageOptions[self::enumValue($state) ?? ''] ?? '—'),
+                        ->color(fn (?Model $record): string => $record ? SectionRequestResource::stageBadgeColor($record) : 'primary')
+                        ->formatStateUsing(fn ($state, ?Model $record): string => $record ? SectionRequestResource::stageDisplay($record, $department) : ($stageOptions[self::enumValue($state) ?? ''] ?? '—')),
                     TextEntry::make('pause_reason')
                         ->label('سبب الإيقاف المؤقت')
                         ->placeholder('—')

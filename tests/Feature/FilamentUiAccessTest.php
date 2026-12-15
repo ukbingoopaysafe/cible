@@ -880,7 +880,57 @@ class FilamentUiAccessTest extends TestCase
         Livewire::actingAs($manager)
             ->test(OperationalRequestsOverview::class)
             ->assertSee('الإيجار • طلبات نشطة')
-            ->assertSee('البيع • طلبات نشطة');
+            ->assertSee('البيع • طلبات نشطة')
+            ->assertSee('filters[status][value]=active', false)
+            ->assertSee('filters[follow_up_window][value]=overdue', false)
+            ->assertSee('filters[follow_up_window][value]=today', false)
+            ->assertSee('filters[customer_link][value]=unlinked', false)
+            ->assertSee('filters[status][value]=paused', false)
+            ->assertSee('filters[urgency][value]=overdue', false)
+            ->assertSee('filters[urgency][value]=today', false);
+
+        // Verify URL query filters actually filter ListRentalRequests and closed outcomes distinguish the stage label.
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل فلاتر اللوحة',
+            'phone' => '01012345598',
+            'phone_country' => 'EG',
+        ]);
+        $areaId = RentalArea::query()->firstOrFail()->id;
+        $activeRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => $areaId,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+        $successfulRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => $areaId,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+        app(RequestService::class)->close($manager, Department::Rental, $successfulRequest->id, ['outcome' => 'successful']);
+        $unsuccessfulRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => $areaId,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+        $closeReason = RentalRequestCloseReason::query()->where('is_active', true)->firstOrFail();
+        app(RequestService::class)->close($manager, Department::Rental, $unsuccessfulRequest->id, [
+            'outcome' => 'unsuccessful',
+            'outcome_reason_id' => $closeReason->id,
+        ]);
+
+        Livewire::actingAs($manager)
+            ->withQueryParams(['filters' => ['status' => ['value' => RequestStatus::Active->value]]])
+            ->test(ListRentalRequests::class)
+            ->assertCanSeeTableRecords([$activeRequest])
+            ->assertCanNotSeeTableRecords([$successfulRequest, $unsuccessfulRequest]);
+
+        Livewire::actingAs($manager)
+            ->withQueryParams(['filters' => ['status' => ['value' => RequestStatus::Closed->value]]])
+            ->test(ListRentalRequests::class)
+            ->assertTableColumnFormattedStateSet('stage', 'صفقة ناجحة', $successfulRequest)
+            ->assertTableColumnFormattedStateSet('stage', 'صفقة غير ناجحة', $unsuccessfulRequest)
+            ->assertSee('صفقة ناجحة')
+            ->assertSee('صفقة غير ناجحة');
     }
 
     public function test_request_forms_require_location_and_follow_up_and_unsuccessful_close_reason(): void
