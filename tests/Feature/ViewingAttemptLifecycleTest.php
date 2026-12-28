@@ -106,6 +106,25 @@ class ViewingAttemptLifecycleTest extends TestCase
         }
     }
 
+    public function test_viewing_can_be_scheduled_retroactively_with_a_past_date(): void
+    {
+        [$manager, $request, $service] = $this->rentalContext();
+        $yesterday = now()->subDay()->startOfHour();
+
+        $viewing = $service->scheduleViewing($manager, Department::Rental, $request->id, [
+            'scheduled_at' => $yesterday->toDateTimeString(),
+        ]);
+
+        $this->assertSame(ViewingAppointmentStatus::Scheduled, $viewing->appointment_status);
+        $this->assertSame($yesterday->toDateTimeString(), $viewing->scheduled_at?->toDateTimeString());
+
+        $pending = $service->scheduleViewing($manager, Department::Rental, $request->id, []);
+        $scheduled = $service->setViewingSchedule($manager, Department::Rental, $pending->id, $yesterday->toDateTimeString());
+
+        $this->assertSame(ViewingAppointmentStatus::Scheduled, $scheduled->appointment_status);
+        $this->assertSame($yesterday->toDateTimeString(), $scheduled->scheduled_at?->toDateTimeString());
+    }
+
     /** @return array{User, RentalRequest, RecommendationService} */
     private function rentalContext(): array
     {

@@ -866,7 +866,7 @@ abstract class SectionRequestResource extends Resource
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
             ->schema([
                 Select::make('recommendation_id')->label('الوحدة المرشحة')->options(fn (Model $record): array => static::recommendationOptions($record))->searchable(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->minDate(today())->rules(['nullable', 'after:now'])->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.']),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة (اختياري)')->native(false)->seconds(false)->rules(['nullable', 'date']),
                 TextInput::make('field_representative_name')->label('المندوب الميداني')->maxLength(160),
             ])
             ->action(function (Model $record, array $data, Schema $schema): void {
@@ -889,7 +889,7 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-calendar')
             ->schema([
                 Select::make('viewing_id')->label('المعاينة')->options(fn (Model $record): array => static::viewingOptions($record, ['pending_schedule', 'scheduled']))->searchable()->required(),
-                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->minDate(today())->rule('after:now')->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])->required(),
+                DateTimePicker::make('scheduled_at')->label('موعد المعاينة')->native(false)->seconds(false)->required(),
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && (int) ($record->pending_or_scheduled_viewings_count ?? 0) > 0)
             ->action(function (Model $record, array $data, Schema $schema): void {
