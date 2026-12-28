@@ -60,7 +60,7 @@ abstract class CustomerFollowUpResource extends Resource
         $actor = auth()->user();
 
         $query = parent::getEloquentQuery()
-            ->with(['customer.phoneNumbers', 'owner', 'request', 'deal', 'activities.actor', 'activities.deal'])
+            ->with(['customer.phoneNumbers', 'owner', 'request.broker.phoneNumbers', 'deal', 'activities.actor', 'activities.deal'])
             ->withCount('activities')
             ->where(function (Builder $query): Builder {
                 return $query->whereNull('legacy_customer_id')
@@ -129,7 +129,9 @@ abstract class CustomerFollowUpResource extends Resource
                     ->searchable(query: fn (Builder $query, string $search): Builder => RecordCode::applySearch($query, $search, static::department(), RecordCode::TYPE_CUSTOMER, 'customer_id')),
 
                 TextColumn::make('customer.name')
-                    ->label('العميل')
+                    ->label('العميل / الوسيط')
+                    ->state(fn (Model $record): ?string => $record->customer?->name ?? ($record->request?->broker?->name ?? $record->request?->broker_name_snapshot))
+                    ->description(fn (Model $record): ?string => $record->customer ? null : 'عن طريق وسيط')
                     ->searchable()
                     ->sortable()
                     ->weight('bold'),
@@ -161,7 +163,9 @@ abstract class CustomerFollowUpResource extends Resource
 
                 TextColumn::make('customer_primary_phone')
                     ->label('الهاتف الأساسي')
-                    ->state(fn (Model $record): ?string => $record->customer?->primaryPhone()?->phone_e164)
+                    ->state(fn (Model $record): ?string => $record->customer?->primaryPhone()?->phone_e164
+                        ?? $record->request?->broker?->primaryPhone()?->phone_e164
+                        ?? $record->request?->broker_phone_snapshot)
                     ->description(fn (Model $record): ?string => ($count = $record->customer?->phoneNumbers?->where('is_primary', false)->count() ?? 0) > 0
                         ? "{$count} رقم إضافي"
                         : null)
@@ -346,7 +350,7 @@ abstract class CustomerFollowUpResource extends Resource
                         $actor = auth()->user();
                         abort_unless($actor instanceof User, 403);
                         FilamentValidationHandler::run(
-                            fn () => app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), (int) $record->customer_id, (int) $record->getKey(), $data),
+                            fn () => app(CustomerFollowUpService::class)->recordActivity($actor, static::department(), $record->customer_id !== null ? (int) $record->customer_id : null, (int) $record->getKey(), $data),
                             $schema,
                             'تعذر تسجيل التواصل',
                         );

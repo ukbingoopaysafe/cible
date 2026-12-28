@@ -59,7 +59,7 @@ class CustomerFollowUpService
         if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
             return null;
         }
-        if ($request->status->value !== 'closed' || ! $request->outcome || ! $request->customer_id) {
+        if ($request->status->value !== 'closed' || ! $request->outcome || (! $request->customer_id && ! $request->broker_id)) {
             return null;
         }
 
@@ -138,7 +138,7 @@ class CustomerFollowUpService
     }
 
     /** @param array<string, mixed> $data */
-    public function recordActivity(User $actor, Department $department, int $customerId, int $followUpId, array $data): Model
+    public function recordActivity(User $actor, Department $department, ?int $customerId, int $followUpId, array $data): Model
     {
         $this->authorize($actor, $department);
         $activityClass = $department === Department::Rental ? RentalCustomerFollowUpActivity::class : ResaleCustomerFollowUpActivity::class;
@@ -155,7 +155,14 @@ class CustomerFollowUpService
         ])->validate();
 
         return DB::transaction(function () use ($actor, $department, $customerId, $followUpId, $profileClass, $data, $dealTable): Model {
-            $profile = $profileClass::query()->where('customer_id', $customerId)->lockForUpdate()->findOrFail($followUpId);
+            $profile = $profileClass::query()
+                ->when(
+                    $customerId === null,
+                    fn ($query) => $query->whereNull('customer_id'),
+                    fn ($query) => $query->where('customer_id', $customerId),
+                )
+                ->lockForUpdate()
+                ->findOrFail($followUpId);
             $this->ensureActionableCase($profile);
             if (filled($data['deal_id'] ?? null)) {
                 if (! $profile->request_id || $profile->category !== CustomerFollowUpCategory::Successful) {

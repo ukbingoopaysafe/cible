@@ -158,6 +158,42 @@ class CustomerFollowUpCasesTest extends TestCase
             ->assertDontSee('عميل قديم بدون طلب مسجل');
     }
 
+    public function test_closed_broker_only_request_appears_in_follow_ups_and_accepts_activity(): void
+    {
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $manager->saveAppAuthenticationSecret('JBSWY3DPEHPK3PXP');
+        $broker = app(\App\Services\BrokerService::class)->create($manager, Department::Rental, [
+            'name' => 'وسيط متابعة مغلق',
+            'phone' => '01012345991',
+            'phone_country' => 'EG',
+        ]);
+        $request = app(RequestService::class)->create($manager, Department::Rental, [
+            'broker_id' => $broker->id,
+            'contact_party' => 'broker',
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'next_follow_up_at' => now()->addDay()->toDateTimeString(),
+        ]);
+
+        app(RequestService::class)->close($manager, Department::Rental, $request->id, [
+            'outcome' => 'successful',
+        ]);
+
+        $followUp = RentalCustomerFollowUp::query()->where('request_id', $request->id)->sole();
+        $this->assertNull($followUp->customer_id);
+
+        app(CustomerFollowUpService::class)->recordActivity($manager, Department::Rental, null, $followUp->id, [
+            'channel' => 'phone',
+            'occurred_at' => now()->subMinute()->toDateTimeString(),
+            'result' => 'متابعة مع الوسيط بعد الإغلاق',
+        ]);
+
+        Livewire::actingAs($manager)
+            ->test(ListRentalCustomerFollowUps::class)
+            ->assertCanSeeTableRecords([$followUp])
+            ->assertSee('وسيط متابعة مغلق')
+            ->assertSee('عن طريق وسيط');
+    }
+
     /** @return array{User, RentalCustomer, list<RentalRequest>} */
     private function customerWithTwoRequests(): array
     {

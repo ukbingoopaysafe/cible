@@ -367,7 +367,7 @@ class WorkflowNotificationService
             $owner,
             'customer_follow_up.assignment:'.$followUp::class.':'.$followUp->getKey().':audit:'.$auditEvent->getKey(),
             'تم إسناد متابعة عميل إليك',
-            "تم إسناد متابعة {$followUp->customer?->name} إليك.",
+            "تم إسناد متابعة ".($followUp->customer?->name ?? $followUp->request?->broker?->name ?? $followUp->request?->broker_name_snapshot ?? 'طلب')." إليك.",
             $followUp,
             $this->customerFollowUpUrl($followUp),
             ['event' => 'customer_follow_up.assignment', 'audit_event_id' => $auditEvent->getKey()],
