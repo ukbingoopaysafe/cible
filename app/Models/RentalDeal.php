@@ -19,4 +19,5 @@ class RentalDeal extends Model
     public function customer(): BelongsTo { return $this->belongsTo(RentalCustomer::class); }
     public function broker(): BelongsTo { return $this->belongsTo(RentalBroker::class); }
     public function commissions(): HasMany { return $this->hasMany(RentalDealCommission::class, 'deal_id'); }
+    public function renewals(): HasMany { return $this->hasMany(RentalDealRenewal::class, 'deal_id')->orderBy('renewal_date')->orderBy('id'); }
 }

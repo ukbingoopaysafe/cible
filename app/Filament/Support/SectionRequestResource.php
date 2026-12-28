@@ -90,7 +90,12 @@ abstract class SectionRequestResource extends Resource
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->with(['customer.phoneNumbers', 'customer.leadSource', 'broker.phoneNumbers', 'area', 'owner', 'leadSource', 'closeReason', 'deal.commissions'])
+        $with = ['customer.phoneNumbers', 'customer.leadSource', 'broker.phoneNumbers', 'area', 'owner', 'leadSource', 'closeReason', 'deal.commissions'];
+        if (static::department() === Department::Rental) {
+            $with[] = 'deal.renewals.creator';
+        }
+
+        return $query->with($with)
             ->with(['reassignments' => fn ($relationQuery) => $relationQuery->where('status', 'pending')])
             ->withCount('activities')
             ->withCount([
@@ -617,6 +622,7 @@ abstract class SectionRequestResource extends Resource
             'deal' => ActionGroup::make([
                 static::createDealAction(),
                 static::viewDealAction(),
+                static::renewRentalDealAction(),
                 static::pauseAction(),
                 static::resumeAction(),
                 static::closeAction(),
@@ -1690,6 +1696,105 @@ abstract class SectionRequestResource extends Resource
             ->successNotificationTitle('تم إنشاء الصفقة وربطها بالطلب');
     }
 
+    public static function renewRentalDealAction(): Action
+    {
+        return Action::make('renewRentalDeal')
+            ->label('تجديد الإيجار')
+            ->icon('heroicon-o-arrow-path')
+            ->color('primary')
+            ->modalHeading('تجديد صفقة الإيجار')
+            ->modalDescription('سجّل تجديدًا جديدًا مرتبطًا بالصفقة الأصلية دون إنشاء طلب جديد.')
+            ->modalSubmitActionLabel('حفظ التجديد')
+            ->schema([
+                DatePicker::make('renewal_date')
+                    ->label('تاريخ التجديد')
+                    ->default(fn () => now()->toDateString())
+                    ->required(),
+                Select::make('rental_term')
+                    ->label('مدة الإيجار')
+                    ->options([
+                        'daily' => 'يومي',
+                        'monthly' => 'شهري',
+                        'half_yearly' => 'نصف سنوي',
+                        'yearly' => 'سنوي',
+                    ])
+                    ->default(function (Model $record): ?string {
+                        $deal = $record->deal;
+                        $latest = $deal?->renewals?->last();
+
+                        return $latest?->rental_term ?? $deal?->rental_term;
+                    })
+                    ->live()
+                    ->afterStateUpdated(fn (Set $set, ?string $state) => $set('payment_schedule', $state === 'daily' ? 'daily' : 'monthly'))
+                    ->required(),
+                TextInput::make('rental_term_count')
+                    ->label('عدد المدد')
+                    ->numeric()
+                    ->minValue(1)
+                    ->maxValue(120)
+                    ->default(function (Model $record): ?int {
+                        $deal = $record->deal;
+                        $latest = $deal?->renewals?->last();
+
+                        return $latest?->rental_term_count ?? $deal?->rental_term_count;
+                    })
+                    ->required(),
+                Select::make('payment_schedule')
+                    ->label('دورية الدفع')
+                    ->options([
+                        'daily' => 'يومي',
+                        'monthly' => 'شهري',
+                    ])
+                    ->default(fn (Get $get): string => $get('rental_term') === 'daily' ? 'daily' : 'monthly')
+                    ->required()
+                    ->disabled()
+                    ->dehydrated(),
+                TextInput::make('agreed_total_value')
+                    ->label('قيمة التجديد الإجمالية')
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->maxValue(9999999999999.99)
+                    ->default(function (Model $record): ?string {
+                        $deal = $record->deal;
+                        $latest = $deal?->renewals?->last();
+
+                        return $latest?->agreed_total_value ?? $deal?->agreed_total_value;
+                    })
+                    ->required(),
+                Select::make('currency')
+                    ->label('العملة')
+                    ->options(['EGP' => 'EGP', 'USD' => 'USD'])
+                    ->default(function (Model $record): string {
+                        $deal = $record->deal;
+                        $latest = $deal?->renewals?->last();
+
+                        return $latest?->currency ?? $deal?->currency ?? 'EGP';
+                    })
+                    ->required(),
+                Textarea::make('notes')
+                    ->label('ملاحظات التجديد')
+                    ->rows(3)
+                    ->maxLength(10000),
+            ])
+            ->visible(fn (Model $record): bool => static::department() === Department::Rental
+                && $record->status === RequestStatus::Closed
+                && $record->outcome === RequestOutcome::Successful
+                && $record->deal !== null
+                && static::requestHasPropertyService($record))
+            ->action(function (Model $record, array $data, Schema $schema): void {
+                $actor = auth()->user();
+                abort_unless($actor instanceof User, 403);
+                FilamentValidationHandler::run(
+                    fn () => app(DealService::class)->renewRentalDeal($actor, (int) $record->deal->id, $data),
+                    $schema,
+                    'تعذر تسجيل التجديد',
+                );
+                $record->refresh();
+                $record->loadMissing('deal.renewals.creator');
+            })
+            ->successNotificationTitle('تم تسجيل تجديد الإيجار بنجاح');
+    }
+
     public static function viewDealAction(): Action
     {
         return Action::make('viewDeal')
@@ -1721,6 +1826,38 @@ abstract class SectionRequestResource extends Resource
                 }),
                 Placeholder::make('deal_commissions')->label('اتفاقات العمولة')->content(fn (Model $record): string => $record->deal?->commissions->map(fn (Model $commission): string => $commission->payer.' → '.$commission->recipient.': '.($commission->calculation_type === 'percentage' ? $commission->agreed_value.'%' : $commission->agreed_value.' '.$record->deal->currency).($commission->conditions ? ' ('.$commission->conditions.')' : ''))->implode("\n") ?: 'لا توجد اتفاقات مسجلة'),
                 Placeholder::make('deal_notes')->label('ملاحظات الصفقة')->content(fn (Model $record): string => $record->deal?->notes ?: '—'),
+                ...(static::department() === Department::Rental ? [
+                    Placeholder::make('deal_renewals')
+                        ->label('سجل التجديدات')
+                        ->content(function (Model $record): \Illuminate\Support\HtmlString|string {
+                            $deal = $record->deal;
+                            if (! $deal) {
+                                return '—';
+                            }
+
+                            $deal->loadMissing('renewals.creator');
+                            if ($deal->renewals->isEmpty()) {
+                                return 'لا توجد تجديدات مسجلة';
+                            }
+
+                            $terms = ['daily' => 'يومي', 'monthly' => 'شهري', 'half_yearly' => 'نصف سنوي', 'yearly' => 'سنوي'];
+                            $payments = ['daily' => 'يومي', 'monthly' => 'شهري'];
+                            $presenter = app(DateTimePresenter::class);
+
+                            $items = $deal->renewals->map(function (Model $renewal) use ($terms, $payments, $presenter): string {
+                                $date = e($presenter->formatDate($renewal->renewal_date));
+                                $term = e(($terms[$renewal->rental_term] ?? $renewal->rental_term).' × '.$renewal->rental_term_count);
+                                $payment = e($payments[$renewal->payment_schedule] ?? $renewal->payment_schedule);
+                                $value = e(number_format((float) $renewal->agreed_total_value, 2).' '.$renewal->currency);
+                                $creator = e($renewal->creator?->name ?? '—');
+                                $notes = filled($renewal->notes) ? '<div class="text-xs text-gray-500 mt-1">'.nl2br(e($renewal->notes)).'</div>' : '';
+
+                                return "<div class=\"py-2 border-b border-gray-200 last:border-b-0\"><div class=\"font-medium\">{$date} — {$term} — سداد {$payment} — {$value}</div><div class=\"text-xs text-gray-500\">بواسطة: {$creator}</div>{$notes}</div>";
+                            })->implode('');
+
+                            return new \Illuminate\Support\HtmlString("<div>{$items}</div>");
+                        }),
+                ] : []),
             ])
             ->visible(fn (Model $record): bool => $record->deal !== null && static::requestHasPropertyService($record));
     }

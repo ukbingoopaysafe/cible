@@ -65,6 +65,7 @@ abstract class AuditEventResource extends Resource
         'lead_source.activation_changed' => 'تغيير إتاحة مصدر وصول',
         'lead_source.classified' => 'تصنيف مصدر وصول قديم',
         'deal.created' => 'إنشاء صفقة',
+        'deal.renewed' => 'تجديد صفقة إيجار',
         'recommendation.created' => 'إضافة ترشيح',
         'recommendation.updated' => 'تعديل ترشيح',
         'recommendation.status_changed' => 'تغيير حالة ترشيح',
@@ -146,6 +147,7 @@ abstract class AuditEventResource extends Resource
         'request_id' => 'معرّف الطلب',
         'activity_id' => 'معرّف سجل التواصل',
         'deal_id' => 'معرّف الصفقة',
+        'renewal_date' => 'تاريخ التجديد',
         'follow_up_id' => 'معرّف المتابعة',
         'category' => 'الفئة',
         'unit_code' => 'كود الوحدة',
@@ -315,6 +317,7 @@ abstract class AuditEventResource extends Resource
             str_contains($record->subject_type, 'Request') && ! str_contains($record->subject_type, 'CloseReason') => 'طلب',
             str_contains($record->subject_type, 'CloseReason') => 'تصنيف إغلاق',
             str_contains($record->subject_type, 'Area') => 'منطقة',
+            str_contains($record->subject_type, 'RentalDealRenewal') => 'تجديد إيجار',
             str_contains($record->subject_type, 'Deal') => 'صفقة',
             str_contains($record->subject_type, 'Recommendation') => 'ترشيح',
             str_contains($record->subject_type, 'FieldInspection') => 'فحص الشقة',
@@ -423,6 +426,28 @@ abstract class AuditEventResource extends Resource
                 return 'غير محدد';
             }
 
+            return self::formatDateTimeScalar((string) $value);
+        }
+
+        if ($key === 'rental_term') {
+            return match ($value) {
+                'daily' => 'يومي',
+                'monthly' => 'شهري',
+                'half_yearly' => 'نصف سنوي',
+                'yearly' => 'سنوي',
+                default => (string) $value,
+            };
+        }
+
+        if ($key === 'payment_schedule') {
+            return match ($value) {
+                'daily' => 'يومي',
+                'monthly' => 'شهري',
+                default => (string) $value,
+            };
+        }
+
+        if ($key === 'renewal_date' && filled($value)) {
             return self::formatDateTimeScalar((string) $value);
         }
 

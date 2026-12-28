@@ -7,6 +7,7 @@ use App\Enums\RequestOutcome;
 use App\Enums\RequestStatus;
 use App\Models\AuditEvent;
 use App\Models\RentalDeal;
+use App\Models\RentalDealRenewal;
 use App\Models\RentalRequest;
 use App\Models\ResaleDeal;
 use App\Models\ResaleRequest;
@@ -130,6 +131,83 @@ class DealService
             ]);
 
             return $deal;
+        });
+    }
+
+    /** @param array<string, mixed> $data */
+    public function renewRentalDeal(User $actor, int $dealId, array $data): RentalDealRenewal
+    {
+        if (! $actor->canWorkInDepartment(Department::Rental)) {
+            throw new AuthorizationException('لا تملك صلاحية الوصول إلى هذا القسم.');
+        }
+
+        $validated = Validator::make($data, [
+            'renewal_date' => ['required', 'date'],
+            'rental_term' => ['required', Rule::in(['daily', 'monthly', 'half_yearly', 'yearly'])],
+            'rental_term_count' => ['required', 'integer', 'min:1', 'max:120'],
+            'payment_schedule' => ['required', Rule::in(['monthly', 'daily'])],
+            'agreed_total_value' => ['required', 'numeric', 'gt:0', 'max:9999999999999.99'],
+            'currency' => ['required', Rule::in(['EGP', 'USD'])],
+            'notes' => ['nullable', 'string', 'max:10000'],
+        ])->after(function ($validator) use ($data): void {
+            $expectedSchedule = ($data['rental_term'] ?? null) === 'daily' ? 'daily' : 'monthly';
+            if (($data['payment_schedule'] ?? null) !== $expectedSchedule) {
+                $validator->errors()->add('payment_schedule', $expectedSchedule === 'daily'
+                    ? 'يجب أن تكون دورية الدفع يومية للإيجار اليومي.'
+                    : 'يجب أن تكون دورية الدفع شهرية للإيجار الشهري أو نصف السنوي أو السنوي.');
+            }
+        })->validate();
+
+        return DB::transaction(function () use ($actor, $dealId, $validated): RentalDealRenewal {
+            $deal = RentalDeal::query()->with('request')->lockForUpdate()->findOrFail($dealId);
+            $request = $deal->request;
+
+            if (! $request instanceof RentalRequest || ! $request->includesPropertyRental()) {
+                throw ValidationException::withMessages(['deal' => 'لا يمكن تجديد إلا صفقة إيجار عقاري.']);
+            }
+
+            if ($request->status !== RequestStatus::Closed || $request->outcome !== RequestOutcome::Successful) {
+                throw ValidationException::withMessages(['deal' => 'لا يمكن تجديد إلا صفقة مرتبطة بطلب مغلق بنتيجة ناجحة.']);
+            }
+
+            if ($deal->deal_date && $validated['renewal_date'] < $deal->deal_date->toDateString()) {
+                throw ValidationException::withMessages(['renewal_date' => 'يجب أن يكون تاريخ التجديد في تاريخ الصفقة الأصلية أو بعده.']);
+            }
+
+            $renewal = RentalDealRenewal::query()->create([
+                'deal_id' => $deal->id,
+                'renewal_date' => $validated['renewal_date'],
+                'rental_term' => $validated['rental_term'],
+                'rental_term_count' => (int) $validated['rental_term_count'],
+                'payment_schedule' => $validated['payment_schedule'],
+                'agreed_total_value' => $validated['agreed_total_value'],
+                'currency' => $validated['currency'],
+                'notes' => $validated['notes'] ?? null,
+                'created_by' => $actor->id,
+            ]);
+
+            AuditEvent::query()->create([
+                'actor_user_id' => $actor->id,
+                'department' => Department::Rental->value,
+                'event_key' => 'deal.renewed',
+                'subject_type' => RentalDealRenewal::class,
+                'subject_id' => $renewal->id,
+                'before_values' => null,
+                'after_values' => [
+                    'deal_id' => $deal->id,
+                    'request_id' => $request->id,
+                    'renewal_date' => $renewal->renewal_date?->toDateString(),
+                    'rental_term' => $renewal->rental_term,
+                    'rental_term_count' => $renewal->rental_term_count,
+                    'payment_schedule' => $renewal->payment_schedule,
+                    'agreed_total_value' => $renewal->agreed_total_value,
+                    'currency' => $renewal->currency,
+                ],
+                'reason' => null,
+                'created_at' => now(),
+            ]);
+
+            return $renewal;
         });
     }
 }

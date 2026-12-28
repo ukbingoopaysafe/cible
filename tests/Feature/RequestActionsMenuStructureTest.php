@@ -58,11 +58,11 @@ class RequestActionsMenuStructureTest extends TestCase
         $this->assertSame('الصفقة والإغلاق', $subGroups[3]->getLabel());
         $this->assertFalse($subGroups[3]->hasDropdown());
         $cat4Actions = array_map(fn ($action) => $action->getName(), $subGroups[3]->getActions());
-        $this->assertSame(['createDeal', 'viewDeal', 'pause', 'resume', 'close'], $cat4Actions);
+        $this->assertSame(['createDeal', 'viewDeal', 'renewRentalDeal', 'pause', 'resume', 'close'], $cat4Actions);
 
-        // Verify total flat actions count in the group is exactly 27
+        // Verify total flat actions count in the group is exactly 28
         $flatActions = $group->getFlatActions();
-        $this->assertCount(27, $flatActions, 'Expected exactly 27 flat actions in the dropdown group.');
+        $this->assertCount(28, $flatActions, 'Expected exactly 28 flat actions in the dropdown group.');
 
         // The admin theme attaches a heading to each list using this attribute.
         // It must be present on every action so headings follow hidden groups.
