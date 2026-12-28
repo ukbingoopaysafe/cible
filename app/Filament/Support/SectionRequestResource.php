@@ -2,23 +2,24 @@
 
 namespace App\Filament\Support;
 
+use App\Enums\CarRentalRequestStage;
 use App\Enums\ContactActivityChannel;
 use App\Enums\Department;
-use App\Enums\RequestClientCategory;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RentalRequestStage;
+use App\Enums\RequestClientCategory;
 use App\Enums\RequestOutcome;
 use App\Enums\RequestStatus;
 use App\Enums\ResaleRequestStage;
 use App\Exports\RentalRequestExporter;
 use App\Exports\ResaleRequestExporter;
 use App\Models\RentalCustomer;
-use App\Models\RentalDeal;
 use App\Models\RentalRecommendation;
+use App\Models\RentalRequest;
 use App\Models\RentalRequestCloseReason;
 use App\Models\RentalRequestReassignment;
 use App\Models\RentalViewing;
 use App\Models\ResaleCustomer;
-use App\Models\ResaleDeal;
 use App\Models\ResaleRecommendation;
 use App\Models\ResaleRequestCloseReason;
 use App\Models\ResaleRequestReassignment;
@@ -37,6 +38,7 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ExportAction;
 use Filament\Actions\Exports\Enums\ExportFormat;
 use Filament\Actions\ViewAction;
+use Filament\Forms\Components\Component;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Hidden;
@@ -156,6 +158,10 @@ abstract class SectionRequestResource extends Resource
 
     public static function stageDisplay(Model $record, Department $department): string
     {
+        if ($record instanceof RentalRequest && ! $record->includesPropertyRental()) {
+            return '—';
+        }
+
         if ($record->status === RequestStatus::Closed) {
             return match ($record->outcome) {
                 RequestOutcome::Successful => 'صفقة ناجحة',
@@ -171,6 +177,10 @@ abstract class SectionRequestResource extends Resource
 
     public static function stageBadgeColor(Model $record): string
     {
+        if ($record instanceof RentalRequest && ! $record->includesPropertyRental()) {
+            return 'gray';
+        }
+
         if ($record->status === RequestStatus::Closed) {
             return match ($record->outcome) {
                 RequestOutcome::Successful => 'success',
@@ -180,6 +190,19 @@ abstract class SectionRequestResource extends Resource
         }
 
         return static::getStageColor($record->stage);
+    }
+
+    public static function carStageColor(CarRentalRequestStage|string|null $stage): string
+    {
+        $value = $stage instanceof \BackedEnum ? $stage->value : (string) $stage;
+
+        return match ($value) {
+            CarRentalRequestStage::Intake->value => 'gray',
+            CarRentalRequestStage::FollowUp->value => 'info',
+            CarRentalRequestStage::Rented->value => 'success',
+            CarRentalRequestStage::Unfulfilled->value => 'danger',
+            default => 'gray',
+        };
     }
 
     public static function getStageColor(RentalRequestStage|ResaleRequestStage|string|null $stage): string
@@ -333,7 +356,12 @@ abstract class SectionRequestResource extends Resource
                     ->action(static::contactPhoneNumbersAction())
                     ->disabledClick(fn (Model $record): bool => ! static::hasContactPhoneNumbers($record))
                     ->toggleable(),
-                TextColumn::make('area.name')->label('المنطقة')->description(fn (Model $record): string => $record->area?->governorate ?? '')->toggleable(),
+                TextColumn::make('area.name')->label('المنطقة')->description(fn (Model $record): string => $record->area?->governorate ?? '')->placeholder('—')->toggleable(),
+                TextColumn::make('service_type')
+                    ->label('الخدمة')
+                    ->formatStateUsing(fn ($state): string => RentalRequestServiceType::tryFrom($state instanceof \BackedEnum ? $state->value : (string) $state)?->label() ?? RentalRequestServiceType::Property->label())
+                    ->visible(fn (): bool => static::department() === Department::Rental)
+                    ->toggleable(),
                 TextColumn::make('owner.name')->label('المسؤول')
                     ->searchable()
                     ->icon(fn (Model $record): ?string => (int) $record->pending_reassignment_count > 0 ? 'heroicon-m-arrows-right-left' : null)
@@ -353,10 +381,18 @@ abstract class SectionRequestResource extends Resource
                 TextColumn::make('budget_declared')->label('ميزانية العميل')->money(fn (Model $record): string => $record->budget_currency ?? 'EGP')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('budget_targeted')->label('ميزانية السوق')->money(fn (Model $record): string => $record->budget_currency ?? 'EGP')->placeholder('—')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('stage')
-                    ->label('المرحلة')
+                    ->label(static::department() === Department::Rental ? 'مرحلة العقار' : 'المرحلة')
                     ->badge()
                     ->formatStateUsing(fn ($state, Model $record): string => static::stageDisplay($record, static::department()))
                     ->color(fn ($state, Model $record): string => static::stageBadgeColor($record))
+                    ->toggleable(),
+                TextColumn::make('car_stage')
+                    ->label('مرحلة السيارة')
+                    ->badge()
+                    ->formatStateUsing(fn ($state): string => CarRentalRequestStage::tryFrom($state instanceof \BackedEnum ? $state->value : (string) $state)?->label() ?? '—')
+                    ->color(fn ($state): string => static::carStageColor($state))
+                    ->visible(fn (): bool => static::department() === Department::Rental)
+                    ->placeholder('—')
                     ->toggleable(),
                 TextColumn::make('status')
                     ->label('الحالة')
@@ -434,9 +470,21 @@ abstract class SectionRequestResource extends Resource
                                 ->where('outcome', RequestOutcome::Unsuccessful->value),
                             default => $query
                                 ->where('status', '!=', RequestStatus::Closed->value)
-                                ->where('stage', $value),
+                                ->where('stage', $value)
+                                ->when(
+                                    static::department() === Department::Rental,
+                                    fn (Builder $query): Builder => $query->where('service_type', RentalRequestServiceType::Property->value),
+                                ),
                         };
                     }),
+                ...(static::department() === Department::Rental ? [
+                    SelectFilter::make('service_type')
+                        ->label('الخدمة')
+                        ->options(RentalRequestServiceType::options()),
+                    SelectFilter::make('car_stage')
+                        ->label('مرحلة السيارة')
+                        ->options(CarRentalRequestStage::options()),
+                ] : []),
                 SelectFilter::make('client_category')->label('نوع العميل')->options(RequestClientCategory::options()),
                 SelectFilter::make('follow_up_window')
                     ->label('موعد المتابعة')
@@ -531,6 +579,7 @@ abstract class SectionRequestResource extends Resource
                 static::setFollowUpAction(),
                 static::contactHistoryAction(),
                 static::changeStageAction(),
+                ...(static::department() === Department::Rental ? [static::changeCarStageAction()] : []),
             ])
                 ->label('العميل والمتابعة')
                 ->icon('heroicon-o-user')
@@ -562,7 +611,8 @@ abstract class SectionRequestResource extends Resource
             ])
                 ->label('الترشيحات والمعاينات')
                 ->icon('heroicon-o-home-modern')
-                ->dropdown(false),
+                ->dropdown(false)
+                ->visible(fn (?Model $record): bool => $record === null || static::requestHasPropertyService($record)),
 
             'deal' => ActionGroup::make([
                 static::createDealAction(),
@@ -572,7 +622,7 @@ abstract class SectionRequestResource extends Resource
                 static::closeAction(),
             ])
                 ->label('الصفقة والإغلاق')
-                ->icon('heroicon-o-check-circle')
+                ->icon('heroicon-o-banknotes')
                 ->dropdown(false),
         ];
 
@@ -641,7 +691,7 @@ abstract class SectionRequestResource extends Resource
             ->modalHeading('إضافة ترشيح وحدة')
             ->modalDescription('أدخل كود الإعلان أو نوع الوحدة أو وصف الموقع للتعرف عليها. يولّد النظام كود الوحدة المرجعي تلقائيًا عند الحفظ.')
             ->modalSubmitActionLabel('إضافة الترشيح')
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && static::requestHasPropertyService($record))
             ->schema(static::recommendationFields())
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
@@ -1010,10 +1060,11 @@ abstract class SectionRequestResource extends Resource
             ->modalHeading('سجل الترشيحات والمعاينات')
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('إغلاق')
-            ->modalContent(fn (Model $record) => view('filament.modals.request-property-history', ['record' => $record]));
+            ->modalContent(fn (Model $record) => view('filament.modals.request-property-history', ['record' => $record]))
+            ->visible(fn (Model $record): bool => static::requestHasPropertyService($record));
     }
 
-    /** @return array<int, \Filament\Forms\Components\Component|\Filament\Schemas\Components\Component> */
+    /** @return array<int, Component|\Filament\Schemas\Components\Component> */
     private static function recommendationFields(): array
     {
         return [
@@ -1096,6 +1147,11 @@ abstract class SectionRequestResource extends Resource
         );
     }
 
+    private static function requestHasPropertyService(Model $record): bool
+    {
+        return ! ($record instanceof RentalRequest) || $record->includesPropertyRental();
+    }
+
     public static function changeStageAction(): Action
     {
         return Action::make('changeStage')
@@ -1105,7 +1161,7 @@ abstract class SectionRequestResource extends Resource
                 Select::make('stage')->label('المرحلة الجديدة')->options(RequestFormSchema::stageOptions(static::department()))->required(),
                 Textarea::make('notes')->label('ملاحظات')->rows(2),
             ])
-            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active)
+            ->visible(fn (Model $record): bool => $record->status === RequestStatus::Active && static::requestHasPropertyService($record))
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -1117,6 +1173,34 @@ abstract class SectionRequestResource extends Resource
                 $record->refresh();
             })
             ->successNotificationTitle('تم تحديث مرحلة الطلب');
+    }
+
+    public static function changeCarStageAction(): Action
+    {
+        return Action::make('changeCarStage')
+            ->label('تحديث مرحلة السيارة')
+            ->icon('heroicon-o-truck')
+            ->schema([
+                Select::make('car_stage')
+                    ->label('المرحلة الجديدة')
+                    ->options(CarRentalRequestStage::options())
+                    ->required(),
+                Textarea::make('notes')->label('ملاحظات')->rows(2),
+            ])
+            ->visible(fn (Model $record): bool => $record instanceof RentalRequest
+                && $record->includesCarRental()
+                && $record->status === RequestStatus::Active)
+            ->action(function (Model $record, array $data, Schema $schema): void {
+                $actor = auth()->user();
+                abort_unless($actor instanceof User, 403);
+                FilamentValidationHandler::run(
+                    fn () => app(RequestService::class)->changeCarStage($actor, (int) $record->getKey(), $data['car_stage'], $data['notes'] ?? null),
+                    $schema,
+                    'تعذر تحديث مرحلة السيارة',
+                );
+                $record->refresh();
+            })
+            ->successNotificationTitle('تم تحديث مرحلة السيارة');
     }
 
     public static function setFollowUpAction(): Action
@@ -1505,17 +1589,34 @@ abstract class SectionRequestResource extends Resource
             ->icon('heroicon-o-check-circle')
             ->color('gray')
             ->schema([
+                Placeholder::make('request_identity')
+                    ->label('الطلب')
+                    ->content(function (Model $record): string {
+                        $identity = RecordCode::request(static::department(), $record->getKey());
+
+                        if ($record instanceof RentalRequest) {
+                            $identity .= ' — '.($record->service_type ?? RentalRequestServiceType::Property)->label();
+                        }
+
+                        return $identity;
+                    })
+                    ->columnSpanFull(),
                 Radio::make('outcome')
                     ->label('نتيجة الطلب')
                     ->options([
                         RequestOutcome::Successful->value => 'ناجح',
                         RequestOutcome::Unsuccessful->value => 'غير ناجح',
                     ])
+                    ->helperText(fn (Model $record): ?string => match (true) {
+                        $record instanceof RentalRequest && $record->service_type === RentalRequestServiceType::Car => 'يجب أن تطابق النتيجة مرحلة السيارة النهائية: ناجح عند «تم التأجير»، أو غير ناجح عند «لم يتم التأجير».',
+                        $record instanceof RentalRequest && $record->includesCarRental() => 'حدّث مرحلة السيارة إلى «تم التأجير» أو «لم يتم التأجير» قبل إغلاق الطلب.',
+                        default => null,
+                    })
                     ->live()
                     ->required(),
                 Select::make('outcome_reason_id')
                     ->label('تصنيف الإغلاق')
-                    ->options(fn (): array => self::closeReasonOptions())
+                    ->options(fn (Model $record): array => self::closeReasonOptions($record))
                     ->dehydrated(fn (Get $get): bool => $get('outcome') === RequestOutcome::Unsuccessful->value)
                     ->visible(fn (Get $get): bool => $get('outcome') === RequestOutcome::Unsuccessful->value)
                     ->required(fn (Get $get): bool => $get('outcome') === RequestOutcome::Unsuccessful->value),
@@ -1574,7 +1675,8 @@ abstract class SectionRequestResource extends Resource
             ])
             ->visible(fn (Model $record): bool => $record->status === RequestStatus::Closed
                 && $record->outcome === RequestOutcome::Successful
-                && $record->deal === null)
+                && $record->deal === null
+                && static::requestHasPropertyService($record))
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
@@ -1620,16 +1722,24 @@ abstract class SectionRequestResource extends Resource
                 Placeholder::make('deal_commissions')->label('اتفاقات العمولة')->content(fn (Model $record): string => $record->deal?->commissions->map(fn (Model $commission): string => $commission->payer.' → '.$commission->recipient.': '.($commission->calculation_type === 'percentage' ? $commission->agreed_value.'%' : $commission->agreed_value.' '.$record->deal->currency).($commission->conditions ? ' ('.$commission->conditions.')' : ''))->implode("\n") ?: 'لا توجد اتفاقات مسجلة'),
                 Placeholder::make('deal_notes')->label('ملاحظات الصفقة')->content(fn (Model $record): string => $record->deal?->notes ?: '—'),
             ])
-            ->visible(fn (Model $record): bool => $record->deal !== null);
+            ->visible(fn (Model $record): bool => $record->deal !== null && static::requestHasPropertyService($record));
     }
 
     /** @return array<int, string> */
-    private static function closeReasonOptions(): array
+    private static function closeReasonOptions(?Model $record = null): array
     {
         $class = static::department() === Department::Rental
             ? RentalRequestCloseReason::class
             : ResaleRequestCloseReason::class;
+        $query = $class::query()->where('is_active', true);
 
-        return $class::query()->where('is_active', true)->orderBy('sort_order')->pluck('name', 'id')->all();
+        if ($record instanceof RentalRequest && ! $record->includesCarRental()) {
+            $query->where('key', '!=', 'car_unavailable');
+        }
+        if ($record instanceof RentalRequest && ! $record->includesPropertyRental()) {
+            $query->whereNotIn('key', ['area_mismatch', 'no_suitable_unit']);
+        }
+
+        return $query->orderBy('sort_order')->pluck('name', 'id')->all();
     }
 }

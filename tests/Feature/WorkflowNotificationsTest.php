@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CarRentalDriverOption;
 use App\Enums\Department;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RequestStatus;
 use App\Models\AuditEvent;
 use App\Models\RentalArea;
@@ -447,6 +449,99 @@ class WorkflowNotificationsTest extends TestCase
 
         $this->artisan('workflow:process-notifications')->assertExitCode(0);
         $this->assertSame(2, DB::table('notifications')->where('workflow_event_key', 'like', 'request.follow_up.overdue:%')->count());
+    }
+
+    public function test_same_customer_property_and_car_requests_get_distinct_service_specific_follow_up_notifications(): void
+    {
+        Carbon::setTestNow('2026-11-17 10:00:00 Africa/Cairo');
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل بطلبين منفصلين',
+            'phone' => '01012345678',
+            'phone_country' => 'EG',
+        ]);
+        $propertyRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'owner_user_id' => $manager->id,
+            'next_follow_up_at' => now()->addHour()->toDateTimeString(),
+        ]);
+        $carRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'service_type' => RentalRequestServiceType::Car->value,
+            'car_driver_option' => CarRentalDriverOption::WithoutDriver->value,
+            'owner_user_id' => $manager->id,
+            'next_follow_up_at' => now()->addHour()->toDateTimeString(),
+        ]);
+        $dueAt = now()->subMinutes(10);
+        $propertyRequest->update(['next_follow_up_at' => $dueAt]);
+        $carRequest->update(['next_follow_up_at' => $dueAt]);
+
+        $result = app(WorkflowNotificationService::class)->processDueEvents(100);
+
+        $this->assertSame(2, $result['processed']);
+        $notifications = DB::table('notifications')
+            ->where('workflow_event_key', 'like', 'request.follow_up.due:%')
+            ->orderBy('workflow_event_key')
+            ->get();
+        $this->assertCount(2, $notifications);
+
+        $sources = [];
+        $bodyBySource = [];
+        foreach ($notifications as $notification) {
+            $data = json_decode($notification->data, true);
+            $sourceId = (int) $data['workflow']['source_id'];
+            $sources[] = $sourceId;
+            $bodyBySource[$sourceId] = $data['body'];
+        }
+
+        sort($sources);
+        $this->assertSame([$propertyRequest->id, $carRequest->id], $sources);
+        $this->assertStringContainsString('إيجار عقاري', $bodyBySource[$propertyRequest->id]);
+        $this->assertStringContainsString('تأجير سيارة', $bodyBySource[$carRequest->id]);
+    }
+
+    public function test_rescheduling_and_closing_one_service_request_does_not_retire_sibling_reminder(): void
+    {
+        Carbon::setTestNow('2026-11-17 10:00:00 Africa/Cairo');
+        $manager = User::factory()->create(['is_company_manager' => true]);
+        $customer = app(CustomerService::class)->create($manager, Department::Rental, [
+            'name' => 'عميل مستقل المتابعات',
+            'phone' => '01012345679',
+            'phone_country' => 'EG',
+        ]);
+        $propertyRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'area_id' => RentalArea::query()->firstOrFail()->id,
+            'owner_user_id' => $manager->id,
+            'next_follow_up_at' => now()->addHour()->toDateTimeString(),
+        ]);
+        $carRequest = app(RequestService::class)->create($manager, Department::Rental, [
+            'customer_id' => $customer->id,
+            'service_type' => RentalRequestServiceType::Car->value,
+            'car_driver_option' => CarRentalDriverOption::WithoutDriver->value,
+            'owner_user_id' => $manager->id,
+            'next_follow_up_at' => now()->addHour()->toDateTimeString(),
+        ]);
+        $dueAt = now()->subMinutes(10);
+        $propertyRequest->update(['next_follow_up_at' => $dueAt]);
+        $carRequest->update(['next_follow_up_at' => $dueAt]);
+        app(WorkflowNotificationService::class)->processDueEvents(100);
+
+        $propertyReminderKey = 'request.follow_up.due:'.RentalRequest::class.':'.$propertyRequest->id.':'.$dueAt->format('YmdHis').':owner:'.$manager->id;
+        $carReminderKey = 'request.follow_up.due:'.RentalRequest::class.':'.$carRequest->id.':'.$dueAt->format('YmdHis').':owner:'.$manager->id;
+        $this->assertDatabaseHas('notifications', ['workflow_event_key' => $propertyReminderKey, 'read_at' => null]);
+        $this->assertDatabaseHas('notifications', ['workflow_event_key' => $carReminderKey, 'read_at' => null]);
+
+        app(RequestService::class)->setNextFollowUp($manager, Department::Rental, $carRequest->id, now()->addDay()->toDateTimeString());
+        $this->assertDatabaseHas('notifications', ['workflow_event_key' => $propertyReminderKey, 'read_at' => null]);
+        $this->assertNotNull(DB::table('notifications')->where('workflow_event_key', $carReminderKey)->value('read_at'));
+
+        app(RequestService::class)->changeCarStage($manager, $carRequest->id, 'car_rented');
+        app(RequestService::class)->close($manager, Department::Rental, $carRequest->id, ['outcome' => 'successful']);
+
+        $this->assertDatabaseHas('notifications', ['workflow_event_key' => $propertyReminderKey, 'read_at' => null]);
+        $this->assertNotNull(DB::table('notifications')->where('workflow_event_key', $carReminderKey)->value('read_at'));
     }
 
     public function test_reassigning_a_customer_follow_up_notifies_the_new_owner(): void

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\ContactChangeRequestStatus;
 use App\Enums\Department;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RequestOutcome;
 use App\Enums\RequestStatus;
 use App\Filament\Resources\ContactChangeRequests\ContactChangeRequestResource;
@@ -25,6 +26,7 @@ use App\Notifications\WorkflowEventNotification;
 use Carbon\Carbon;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -499,8 +501,8 @@ class WorkflowNotificationService
         return false;
     }
 
-    /** @param \Illuminate\Support\Collection<int, User> $companyManagers */
-    private function processEvent(array $event, Carbon $now, array $managerIds, \Illuminate\Support\Collection $companyManagers): void
+    /** @param Collection<int, User> $companyManagers */
+    private function processEvent(array $event, Carbon $now, array $managerIds, Collection $companyManagers): void
     {
         match ($event['type']) {
             'request_follow_up' => $this->processRequestFollowUp($event, $now, $managerIds, $companyManagers),
@@ -511,8 +513,8 @@ class WorkflowNotificationService
         };
     }
 
-    /** @param \Illuminate\Support\Collection<int, User> $companyManagers */
-    private function processRequestFollowUp(array $event, Carbon $now, array $managerIds, \Illuminate\Support\Collection $companyManagers): void
+    /** @param Collection<int, User> $companyManagers */
+    private function processRequestFollowUp(array $event, Carbon $now, array $managerIds, Collection $companyManagers): void
     {
         DB::transaction(function () use ($event, $now, $managerIds, $companyManagers): void {
             $request = $event['class']::query()->lockForUpdate()->find($event['source_id']);
@@ -791,8 +793,15 @@ class WorkflowNotificationService
     private function requestCode(Model $request): string
     {
         $department = $request instanceof RentalRequest ? Department::Rental : Department::Resale;
+        $code = $department->requestCode($request->getKey()) ?? (string) $request->getKey();
 
-        return $department->requestCode($request->getKey()) ?? (string) $request->getKey();
+        if ($request instanceof RentalRequest) {
+            $service = $request->service_type ?? RentalRequestServiceType::Property;
+
+            return "{$code} — {$service->label()}";
+        }
+
+        return $code;
     }
 
     private function dateKey(?DateTimeInterface $date): string

@@ -5,6 +5,7 @@ namespace App\Filament\Widgets;
 use App\Enums\Department;
 use App\Enums\RequestStatus;
 use App\Filament\Resources\RentalCustomerFollowUps\RentalCustomerFollowUpResource;
+use App\Filament\Resources\RentalCustomers\RentalCustomerResource;
 use App\Filament\Resources\RentalRequests\RentalRequestResource;
 use App\Filament\Resources\ResaleCustomerFollowUps\ResaleCustomerFollowUpResource;
 use App\Filament\Resources\ResaleRequests\ResaleRequestResource;
@@ -66,6 +67,21 @@ class OperationalRequestsOverview extends StatsOverviewWidget
             $baseQuery = $requestClass::query();
             $activeQuery = (clone $baseQuery)->where('status', RequestStatus::Active->value);
             $now = now();
+
+            if ($department === Department::Rental) {
+                $stats[] = Stat::make('الإيجار • إجمالي الطلبات', (clone $baseQuery)->count())
+                    ->icon('heroicon-o-clipboard-document-list')
+                    ->color('primary')
+                    ->extraAttributes(['data-stat-tone' => 'primary'])
+                    ->description('كل سجل خدمة يُحسب كطلب مستقل.')
+                    ->url($requestResource::getUrl());
+                $stats[] = Stat::make('الإيجار • عملاء فريدون', (clone $baseQuery)->whereNotNull('customer_id')->distinct()->count('customer_id'))
+                    ->icon('heroicon-o-users')
+                    ->color('info')
+                    ->extraAttributes(['data-stat-tone' => 'info'])
+                    ->description('يُحسب ملف العميل مرة واحدة مهما تعددت طلباته.')
+                    ->url(RentalCustomerResource::getUrl());
+            }
 
             $stats[] = Stat::make($department->label().' • طلبات نشطة', (clone $activeQuery)->count())
                 ->icon('heroicon-o-bolt')

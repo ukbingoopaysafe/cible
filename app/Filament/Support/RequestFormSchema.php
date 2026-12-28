@@ -2,6 +2,9 @@
 
 namespace App\Filament\Support;
 
+use App\Enums\CarRentalBudgetBasis;
+use App\Enums\CarRentalDriverOption;
+use App\Enums\CarRentalRequestStage;
 use App\Enums\ContactParty;
 use App\Enums\Department;
 use App\Enums\ElectricityMeterType;
@@ -9,6 +12,7 @@ use App\Enums\FinishingLevel;
 use App\Enums\FloorPreference;
 use App\Enums\LeadSourceType;
 use App\Enums\RentalFurnishingType;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RentalTerm;
 use App\Enums\RequestClientCategory;
 use App\Enums\RequestStatus;
@@ -18,6 +22,7 @@ use App\Models\RentalArea;
 use App\Models\RentalBroker;
 use App\Models\RentalCustomer;
 use App\Models\RentalLeadSource;
+use App\Models\RentalRequest;
 use App\Models\ResaleArea;
 use App\Models\ResaleBroker;
 use App\Models\ResaleCustomer;
@@ -26,12 +31,13 @@ use App\Models\User;
 use App\Services\AreaService;
 use App\Services\BrokerService;
 use App\Services\CustomerService;
+use App\Support\DateTimePresenter;
 use App\Support\RecordCode;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -47,6 +53,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\TextSize;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 
 final class RequestFormSchema
 {
@@ -77,9 +84,30 @@ final class RequestFormSchema
         ]);
 
         $components = [
-            Section::make('أطراف الطلب')
-                ->icon('heroicon-o-user-group')
+            Section::make($department === Department::Rental ? 'بيانات الطلب الأساسية' : 'أطراف الطلب')
+                ->icon($department === Department::Rental ? 'heroicon-o-squares-plus' : 'heroicon-o-user-group')
                 ->schema([
+                    ...($department === Department::Rental ? [
+                        Select::make('service_type')
+                            ->label('نوع الخدمة')
+                            ->options(function (?Model $record) use ($editing): array {
+                                $options = RentalRequestServiceType::options();
+                                if (! $editing || ! $record instanceof RentalRequest) {
+                                    return $options;
+                                }
+
+                                $current = $record->service_type ?? RentalRequestServiceType::Property;
+
+                                return [$current->value => $current->label()];
+                            })
+                            ->default(RentalRequestServiceType::Property->value)
+                            ->required()
+                            ->disabled($editing)
+                            ->live()
+                            ->helperText($editing
+                                ? 'نوع الخدمة ثابت بعد تسجيل الطلب. لإنشاء الخدمة الأخرى، افتح طلبًا منفصلًا للعميل نفسه.'
+                                : 'اختر خدمة واحدة للطلب. يمكنك تسجيل الخدمة الأخرى بطلب منفصل للعميل نفسه.'),
+                    ] : []),
                     Select::make('customer_id')
                         ->label('العميل')
                         ->options(fn (Get $get): array => $customerClass::query()
@@ -189,7 +217,8 @@ final class RequestFormSchema
                         ->label('المنطقة والمحافظة')
                         ->options($areaOptions)
                         ->searchable()
-                        ->required()
+                        ->required(fn (Get $get): bool => $department !== Department::Rental || self::selectedServiceType($get('service_type'))->includesProperty())
+                        ->visible(fn (Get $get): bool => $department !== Department::Rental || self::selectedServiceType($get('service_type'))->includesProperty())
                         ->createOptionForm([
                             Select::make('governorate')
                                 ->label('المحافظة')
@@ -247,7 +276,10 @@ final class RequestFormSchema
                         ->validationMessages(['after' => 'يجب أن يكون الموعد بعد الوقت الحالي.'])
                         ->required()] : []),
                 ])
-                ->columns(2),
+                ->columns($department === Department::Rental
+                    ? ['default' => 1, 'md' => 2, 'xl' => 3]
+                    : 2)
+                ->columnSpan($department === Department::Rental ? 'full' : 1),
         ];
 
         if ($department === Department::Rental) {
@@ -277,7 +309,49 @@ final class RequestFormSchema
                     Select::make('floor_preference')->label('الدور المفضل')->options(self::floorPreferenceOptions()),
                     Toggle::make('elevator_required')->label('يشترط مصعد'),
                 ])
-                ->columns(2);
+                ->columns(['default' => 1, 'md' => 2, 'xl' => 3])
+                ->columnSpanFull()
+                ->visible(fn (Get $get): bool => self::selectedServiceType($get('service_type'))->includesProperty());
+
+            $components[] = Section::make('متطلبات السيارة')
+                ->icon('heroicon-o-truck')
+                ->description('تواريخ الاستلام والإعادة تقديرية للطلب، ولا تنشئ حجزًا للسيارة.')
+                ->schema([
+                    Select::make('car_driver_option')
+                        ->label('خدمة السائق')
+                        ->options(CarRentalDriverOption::options())
+                        ->required(fn (Get $get): bool => self::selectedServiceType($get('service_type'))->includesCar()),
+                    DatePicker::make('car_pickup_date')
+                        ->label('تاريخ استلام السيارة')
+                        ->native(false),
+                    DatePicker::make('car_return_date')
+                        ->label('تاريخ إعادة السيارة')
+                        ->native(false)
+                        ->helperText('يمكن إدخال تاريخ الإعادة وحده؛ عند إدخال التاريخين يجب ألا يسبق الإعادة الاستلام.'),
+                    TextInput::make('car_type_preference')
+                        ->label('نوع السيارة المفضل')
+                        ->maxLength(255)
+                        ->placeholder('مثال: عائلية أو اقتصادية'),
+                    TextInput::make('car_budget_declared')
+                        ->label('ميزانية السيارة التي ذكرها العميل')
+                        ->numeric()
+                        ->minValue(0.01),
+                    TextInput::make('car_budget_targeted')
+                        ->label('تقدير ميزانية السيارة')
+                        ->numeric()
+                        ->minValue(0.01),
+                    Select::make('car_budget_currency')
+                        ->label('عملة ميزانية السيارة')
+                        ->options(['EGP' => 'جنيه مصري', 'USD' => 'دولار أمريكي'])
+                        ->default('EGP'),
+                    Select::make('car_budget_basis')
+                        ->label('طريقة احتساب الميزانية')
+                        ->options(CarRentalBudgetBasis::options())
+                        ->required(fn (Get $get): bool => filled($get('car_budget_declared')) || filled($get('car_budget_targeted'))),
+                ])
+                ->columns(['default' => 1, 'md' => 2, 'xl' => 4])
+                ->columnSpanFull()
+                ->visible(fn (Get $get): bool => self::selectedServiceType($get('service_type'))->includesCar());
         } else {
             $components[] = Section::make('متطلبات الشراء')
                 ->icon('heroicon-o-home-modern')
@@ -316,7 +390,9 @@ final class RequestFormSchema
             ])
             ->columns(3);
 
-        return $schema->components($components);
+        return $schema
+            ->columns($department === Department::Rental ? 1 : 2)
+            ->components($components);
     }
 
     public static function details(Schema $schema, Department $department): Schema
@@ -408,7 +484,8 @@ final class RequestFormSchema
                         ->label('المنطقة والمحافظة')
                         ->icon('heroicon-m-map-pin')
                         ->state(fn (?Model $record): string => $record?->area ? "{$record->area->governorate} — {$record->area->name}" : '—')
-                        ->placeholder('—'),
+                        ->placeholder('—')
+                        ->visible(fn (?Model $record): bool => $department !== Department::Rental || $record?->includesPropertyRental()),
                     TextEntry::make('leadSource.name')
                         ->label('مصدر وصول الطلب')
                         ->icon('heroicon-m-arrow-trending-up')
@@ -449,6 +526,19 @@ final class RequestFormSchema
                 ])
                 ->columns(['default' => 1, 'sm' => 2]),
         ];
+
+        if ($department === Department::Rental) {
+            $mainComponents[] = Section::make('الخدمة المطلوبة')
+                ->icon('heroicon-o-squares-plus')
+                ->schema([
+                    TextEntry::make('service_type')
+                        ->label('نوع الخدمة')
+                        ->badge()
+                        ->color('info')
+                        ->formatStateUsing(fn ($state): string => RentalRequestServiceType::tryFrom(self::enumValue($state) ?? '')?->label() ?? RentalRequestServiceType::Property->label()),
+                ])
+                ->columns(1);
+        }
 
         if ($department === Department::Rental) {
             $mainComponents[] = Section::make('مواصفات الوحدة')
@@ -505,7 +595,8 @@ final class RequestFormSchema
                         ->color(fn ($state): string => $state === null ? 'gray' : ($state ? 'success' : 'gray'))
                         ->formatStateUsing(fn ($state): string => $state === null ? '—' : ($state ? 'يشترط مصعد' : 'لا يشترط')),
                 ])
-                ->columns(['default' => 1, 'sm' => 2, 'md' => 3]);
+                ->columns(['default' => 1, 'sm' => 2, 'md' => 3])
+                ->visible(fn (?Model $record): bool => $record?->includesPropertyRental() ?? true);
         } else {
             $mainComponents[] = Section::make('مواصفات الوحدة')
                 ->icon('heroicon-o-home-modern')
@@ -572,6 +663,32 @@ final class RequestFormSchema
                 ->columns(['default' => 1, 'sm' => 2, 'md' => 3]);
         }
 
+        if ($department === Department::Rental) {
+            $mainComponents[] = Section::make('تأجير السيارة')
+                ->icon('heroicon-o-truck')
+                ->schema([
+                    TextEntry::make('car_driver_option')
+                        ->label('خدمة السائق')
+                        ->badge()
+                        ->color('gray')
+                        ->formatStateUsing(fn ($state): string => CarRentalDriverOption::tryFrom(self::enumValue($state) ?? '')?->label() ?? '—'),
+                    TextEntry::make('car_pickup_date')->label('تاريخ الاستلام')->date('d/m/Y')->placeholder('—'),
+                    TextEntry::make('car_return_date')->label('تاريخ الإعادة')->date('d/m/Y')->placeholder('—'),
+                    TextEntry::make('car_type_preference')->label('نوع السيارة المفضل')->placeholder('—'),
+                    TextEntry::make('car_budget_declared')
+                        ->label('ميزانية السيارة التي ذكرها العميل')
+                        ->formatStateUsing(fn ($state, ?Model $record): string => self::formatBudget($state, $record?->car_budget_currency)),
+                    TextEntry::make('car_budget_targeted')
+                        ->label('تقدير ميزانية السيارة')
+                        ->formatStateUsing(fn ($state, ?Model $record): string => self::formatBudget($state, $record?->car_budget_currency)),
+                    TextEntry::make('car_budget_basis')
+                        ->label('طريقة احتساب الميزانية')
+                        ->formatStateUsing(fn ($state): string => CarRentalBudgetBasis::tryFrom(self::enumValue($state) ?? '')?->label() ?? '—'),
+                ])
+                ->columns(['default' => 1, 'sm' => 2, 'md' => 3])
+                ->visible(fn (?Model $record): bool => $record?->includesCarRental() ?? false);
+        }
+
         $mainComponents[] = Section::make('الميزانية')
             ->icon('heroicon-o-banknotes')
             ->schema([
@@ -612,7 +729,8 @@ final class RequestFormSchema
                         default => '—',
                     }),
             ])
-            ->columns(['default' => 1, 'sm' => 3]);
+            ->columns(['default' => 1, 'sm' => 3])
+            ->visible(fn (?Model $record): bool => $department !== Department::Rental || ($record?->includesPropertyRental() ?? true));
 
         $mainComponents[] = Section::make('ملاحظات إضافية')
             ->icon('heroicon-o-document-text')
@@ -686,7 +804,14 @@ final class RequestFormSchema
                         ->label('المرحلة')
                         ->badge()
                         ->color(fn (?Model $record): string => $record ? SectionRequestResource::stageBadgeColor($record) : 'primary')
-                        ->formatStateUsing(fn ($state, ?Model $record): string => $record ? SectionRequestResource::stageDisplay($record, $department) : ($stageOptions[self::enumValue($state) ?? ''] ?? '—')),
+                        ->formatStateUsing(fn ($state, ?Model $record): string => $record ? SectionRequestResource::stageDisplay($record, $department) : ($stageOptions[self::enumValue($state) ?? ''] ?? '—'))
+                        ->visible(fn (?Model $record): bool => $department !== Department::Rental || ($record?->includesPropertyRental() ?? true)),
+                    TextEntry::make('car_stage')
+                        ->label(fn (?Model $record): string => $record?->includesPropertyRental() ? 'مرحلة السيارة' : 'المرحلة')
+                        ->badge()
+                        ->color(fn ($state): string => SectionRequestResource::carStageColor($state))
+                        ->formatStateUsing(fn ($state): string => CarRentalRequestStage::tryFrom(self::enumValue($state) ?? '')?->label() ?? '—')
+                        ->visible(fn (?Model $record): bool => $department === Department::Rental && (bool) $record?->includesCarRental()),
                     TextEntry::make('pause_reason')
                         ->label('سبب الإيقاف المؤقت')
                         ->placeholder('—')
@@ -723,7 +848,7 @@ final class RequestFormSchema
                                 return 'غير محدد';
                             }
                             $date = Carbon::parse($state);
-                            $presenter = app(\App\Support\DateTimePresenter::class);
+                            $presenter = app(DateTimePresenter::class);
                             $formatted = $presenter->bidi(
                                 $record?->status === RequestStatus::Active
                                     ? $presenter->formatRelativeDateTime($state, now())
@@ -731,11 +856,11 @@ final class RequestFormSchema
                             )->toHtml();
                             if ($record?->status === RequestStatus::Active) {
                                 if ($date->isPast()) {
-                                    return new \Illuminate\Support\HtmlString($formatted . ' (' . e('متأخرة') . ')');
+                                    return new HtmlString($formatted.' ('.e('متأخرة').')');
                                 }
                             }
 
-                            return new \Illuminate\Support\HtmlString($formatted);
+                            return new HtmlString($formatted);
                         })
                         ->html(),
                 ])
@@ -758,12 +883,12 @@ final class RequestFormSchema
                     TextEntry::make('created_at')
                         ->label('تاريخ التسجيل')
                         ->icon('heroicon-m-calendar')
-                        ->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))
+                        ->formatStateUsing(fn ($state) => app(DateTimePresenter::class)->bidi(app(DateTimePresenter::class)->formatDateTime($state)))
                         ->html(),
                     TextEntry::make('updated_at')
                         ->label('آخر تحديث')
                         ->icon('heroicon-m-clock')
-                        ->formatStateUsing(fn ($state) => app(\App\Support\DateTimePresenter::class)->bidi(app(\App\Support\DateTimePresenter::class)->formatDateTime($state)))
+                        ->formatStateUsing(fn ($state) => app(DateTimePresenter::class)->bidi(app(DateTimePresenter::class)->formatDateTime($state)))
                         ->html(),
                 ])
                 ->columns(1),
@@ -782,19 +907,22 @@ final class RequestFormSchema
                         ->icon('heroicon-m-document-magnifying-glass')
                         ->badge()
                         ->color('gray')
-                        ->state(fn (?Model $record): int => (int) ($record?->recommendations_count ?? $record?->recommendations()->count() ?? 0)),
+                        ->state(fn (?Model $record): int => (int) ($record?->recommendations_count ?? $record?->recommendations()->count() ?? 0))
+                        ->visible(fn (?Model $record): bool => $department !== Department::Rental || ($record?->includesPropertyRental() ?? true)),
                     TextEntry::make('viewings_count')
                         ->label('المعاينات')
                         ->icon('heroicon-m-eye')
                         ->badge()
                         ->color('gray')
-                        ->state(fn (?Model $record): int => (int) ($record?->viewings_count ?? $record?->viewings()->count() ?? 0)),
+                        ->state(fn (?Model $record): int => (int) ($record?->viewings_count ?? $record?->viewings()->count() ?? 0))
+                        ->visible(fn (?Model $record): bool => $department !== Department::Rental || ($record?->includesPropertyRental() ?? true)),
                     TextEntry::make('deal_status')
                         ->label('الصفقة')
                         ->icon('heroicon-m-check-badge')
                         ->badge()
                         ->color(fn (?Model $record): string => $record?->deal ? 'success' : 'gray')
-                        ->state(fn (?Model $record): string => $record?->deal ? 'منجزة' : 'لا توجد'),
+                        ->state(fn (?Model $record): string => $record?->deal ? 'منجزة' : 'لا توجد')
+                        ->visible(fn (?Model $record): bool => $department !== Department::Rental || ($record?->includesPropertyRental() ?? true)),
                 ])
                 ->columns(2),
         ];
@@ -842,6 +970,15 @@ final class RequestFormSchema
             RentalTerm::HalfYearly->value => 'نصف سنوي',
             RentalTerm::Yearly->value => 'سنوي',
         ];
+    }
+
+    private static function selectedServiceType(mixed $state): RentalRequestServiceType
+    {
+        if ($state instanceof RentalRequestServiceType) {
+            return $state;
+        }
+
+        return RentalRequestServiceType::tryFrom((string) $state) ?? RentalRequestServiceType::Property;
     }
 
     /** @return array<string, string> */
@@ -907,5 +1044,14 @@ final class RequestFormSchema
         }
 
         return is_string($state) ? $state : null;
+    }
+
+    private static function formatBudget(mixed $amount, ?string $currency): string
+    {
+        if ($amount === null || $amount === '') {
+            return '—';
+        }
+
+        return number_format((float) $amount, 2).' '.($currency === 'USD' ? 'USD' : 'ج.م');
     }
 }

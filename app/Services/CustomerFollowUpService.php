@@ -7,14 +7,14 @@ use App\Enums\CustomerFollowUpCategory;
 use App\Enums\Department;
 use App\Enums\RequestOutcome;
 use App\Models\AuditEvent;
+use App\Models\RentalCustomer;
 use App\Models\RentalCustomerFollowUp;
 use App\Models\RentalCustomerFollowUpActivity;
-use App\Models\RentalCustomer;
 use App\Models\RentalDeal;
 use App\Models\RentalRequest;
+use App\Models\ResaleCustomer;
 use App\Models\ResaleCustomerFollowUp;
 use App\Models\ResaleCustomerFollowUpActivity;
-use App\Models\ResaleCustomer;
 use App\Models\ResaleDeal;
 use App\Models\ResaleRequest;
 use App\Models\User;
@@ -55,6 +55,9 @@ class CustomerFollowUpService
         $requestClass = $department === Department::Rental ? RentalRequest::class : ResaleRequest::class;
         if (! $request instanceof $requestClass) {
             throw new AuthorizationException('الطلب لا ينتمي إلى القسم المحدد.');
+        }
+        if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
+            return null;
         }
         if ($request->status->value !== 'closed' || ! $request->outcome || ! $request->customer_id) {
             return null;
@@ -151,7 +154,7 @@ class CustomerFollowUpService
             'next_follow_up_at' => ['nullable', 'date', 'after:now'],
         ])->validate();
 
-        return DB::transaction(function () use ($actor, $department, $customerId, $followUpId, $activityClass, $profileClass, $data, $dealTable): Model {
+        return DB::transaction(function () use ($actor, $department, $customerId, $followUpId, $profileClass, $data, $dealTable): Model {
             $profile = $profileClass::query()->where('customer_id', $customerId)->lockForUpdate()->findOrFail($followUpId);
             $this->ensureActionableCase($profile);
             if (filled($data['deal_id'] ?? null)) {

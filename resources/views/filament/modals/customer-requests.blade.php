@@ -7,8 +7,14 @@
                 <thead>
                     <tr class="text-right text-gray-600 dark:text-gray-300">
                         <th class="whitespace-nowrap px-3 py-2">الطلب</th>
+                        @if ($requestResource::department() === \App\Enums\Department::Rental)
+                            <th class="whitespace-nowrap px-3 py-2">الخدمة</th>
+                        @endif
                         <th class="whitespace-nowrap px-3 py-2">المنطقة</th>
-                        <th class="whitespace-nowrap px-3 py-2">المرحلة</th>
+                        <th class="whitespace-nowrap px-3 py-2">{{ $requestResource::department() === \App\Enums\Department::Rental ? 'مرحلة العقار' : 'المرحلة' }}</th>
+                        @if ($requestResource::department() === \App\Enums\Department::Rental)
+                            <th class="whitespace-nowrap px-3 py-2">مرحلة السيارة</th>
+                        @endif
                         <th class="whitespace-nowrap px-3 py-2">الحالة</th>
                         <th class="whitespace-nowrap px-3 py-2">المتابعة القادمة</th>
                         <th class="whitespace-nowrap px-3 py-2">المسؤول</th>
@@ -25,9 +31,10 @@
                                 default => '—',
                             };
                             $statusColor = $requestResource::getStatusColor($request->status);
-                            $stageValue = $request->stage?->value ?? (string) $request->stage;
-                            $stageLabel = $stageOptions[$stageValue] ?? '—';
-                            $stageColor = $requestResource::getStageColor($request->stage);
+                            $stageLabel = $requestResource::stageDisplay($request, $requestResource::department());
+                            $stageColor = $requestResource::stageBadgeColor($request);
+                            $serviceType = $request instanceof \App\Models\RentalRequest ? $request->service_type?->label() : null;
+                            $carStageLabel = $request instanceof \App\Models\RentalRequest ? $request->car_stage?->label() : null;
                         @endphp
                         <tr>
                             <td class="px-3 py-2">
@@ -36,10 +43,16 @@
                                 </a>
                                 <span class="mt-0.5 block text-xs text-gray-500 dark:text-gray-400"><bdi dir="ltr" class="bidi-isolate">{{ $request->created_at ? app(\App\Support\DateTimePresenter::class)->formatDate($request->created_at) : '' }}</bdi></span>
                             </td>
-                            <td class="px-3 py-2">{{ $request->area?->governorate }} — {{ $request->area?->name }}</td>
+                            @if ($requestResource::department() === \App\Enums\Department::Rental)
+                                <td class="px-3 py-2">{{ $serviceType ?? '—' }}</td>
+                            @endif
+                            <td class="px-3 py-2">{{ $request->area ? $request->area->governorate.' — '.$request->area->name : '—' }}</td>
                             <td class="px-3 py-2">
                                 <span class="fi-badge fi-size-sm fi-color-{{ $stageColor }}">{{ $stageLabel }}</span>
                             </td>
+                            @if ($requestResource::department() === \App\Enums\Department::Rental)
+                                <td class="px-3 py-2">{{ $carStageLabel ?? '—' }}</td>
+                            @endif
                             <td class="px-3 py-2">
                                 <span class="fi-badge fi-size-sm fi-color-{{ $statusColor }}">{{ $statusLabel }}</span>
                             </td>

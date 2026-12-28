@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 class RequestActionsMenuStructureTest extends TestCase
 {
-    public function test_request_actions_menu_has_four_logical_categories_and_twenty_five_actions(): void
+    public function test_request_actions_menu_has_four_logical_categories_and_twenty_seven_actions(): void
     {
         $group = RentalRequestResource::getRequestActionsGroup();
 
@@ -25,7 +25,7 @@ class RequestActionsMenuStructureTest extends TestCase
         $this->assertSame('العميل والمتابعة', $subGroups[0]->getLabel());
         $this->assertFalse($subGroups[0]->hasDropdown(), 'Subgroup should not create nested dropdown.');
         $cat1Actions = array_map(fn ($action) => $action->getName(), $subGroups[0]->getActions());
-        $this->assertSame(['edit', 'linkCustomer', 'setFollowUp', 'contactHistory', 'changeStage'], $cat1Actions);
+        $this->assertSame(['edit', 'linkCustomer', 'setFollowUp', 'contactHistory', 'changeStage', 'changeCarStage'], $cat1Actions);
 
         // Category 2: نقل المسؤولية
         $this->assertInstanceOf(ActionGroup::class, $subGroups[1]);
@@ -60,9 +60,9 @@ class RequestActionsMenuStructureTest extends TestCase
         $cat4Actions = array_map(fn ($action) => $action->getName(), $subGroups[3]->getActions());
         $this->assertSame(['createDeal', 'viewDeal', 'pause', 'resume', 'close'], $cat4Actions);
 
-        // Verify total flat actions count in the group is exactly 26
+        // Verify total flat actions count in the group is exactly 27
         $flatActions = $group->getFlatActions();
-        $this->assertCount(26, $flatActions, 'Expected exactly 26 flat actions in the dropdown group.');
+        $this->assertCount(27, $flatActions, 'Expected exactly 27 flat actions in the dropdown group.');
 
         // The admin theme attaches a heading to each list using this attribute.
         // It must be present on every action so headings follow hidden groups.

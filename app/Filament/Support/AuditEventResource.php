@@ -2,8 +2,10 @@
 
 namespace App\Filament\Support;
 
+use App\Enums\CarRentalBudgetBasis;
 use App\Enums\Department;
 use App\Models\AuditEvent;
+use App\Models\RentalRequest;
 use App\Models\User;
 use App\Support\DateTimePresenter;
 use App\Support\PhoneCountries;
@@ -45,6 +47,7 @@ abstract class AuditEventResource extends Resource
         'request.details_updated' => 'تعديل طلب',
         'request.customer_linked' => 'ربط عميل بالطلب',
         'request.stage_changed' => 'تغيير مرحلة طلب',
+        'request.car_stage_changed' => 'تغيير مرحلة تأجير السيارة',
         'request.status_changed' => 'تغيير حالة طلب',
         'request.auto_resumed' => 'استئناف تلقائي لطلب',
         'request.follow_up_changed' => 'تغيير موعد متابعة',
@@ -103,6 +106,16 @@ abstract class AuditEventResource extends Resource
         'customer_id' => 'معرّف العميل',
         'broker_id' => 'معرّف الوسيط',
         'stage' => 'المرحلة',
+        'car_stage' => 'مرحلة السيارة',
+        'service_type' => 'نوع الخدمة',
+        'car_driver_option' => 'خدمة السائق',
+        'car_pickup_date' => 'تاريخ استلام السيارة',
+        'car_return_date' => 'تاريخ إعادة السيارة',
+        'car_type_preference' => 'نوع السيارة المفضل',
+        'car_budget_declared' => 'ميزانية السيارة التي ذكرها العميل',
+        'car_budget_targeted' => 'تقدير ميزانية السيارة',
+        'car_budget_currency' => 'عملة ميزانية السيارة',
+        'car_budget_basis' => 'طريقة احتساب الميزانية',
         'outcome' => 'النتيجة',
         'next_follow_up_at' => 'موعد المتابعة',
         'occurred_at' => 'وقت التواصل',
@@ -165,6 +178,10 @@ abstract class AuditEventResource extends Resource
         'recommendation' => 'ترشيح',
         'viewing' => 'معاينة',
         'negotiation' => 'تفاوض',
+        'car_intake' => 'استقبال',
+        'car_follow_up' => 'متابعة',
+        'car_rented' => 'تم التأجير',
+        'car_unfulfilled' => 'لم يتم التأجير',
     ];
 
     abstract public static function department(): Department;
@@ -315,6 +332,10 @@ abstract class AuditEventResource extends Resource
             return [];
         }
 
+        if ($record->subject_type === RentalRequest::class && ($values['service_type'] ?? null) === 'car') {
+            unset($values['stage']);
+        }
+
         return collect($values)
             ->map(fn (mixed $value, string $key): array => [
                 'label' => self::FIELD_LABELS[$key] ?? $key,
@@ -416,7 +437,7 @@ abstract class AuditEventResource extends Resource
             };
         }
 
-        if ($key === 'deal_date' && is_scalar($value)) {
+        if (in_array($key, ['deal_date', 'car_pickup_date', 'car_return_date'], true) && is_scalar($value)) {
             $presenter = app(DateTimePresenter::class);
 
             try {
@@ -470,8 +491,25 @@ abstract class AuditEventResource extends Resource
                 default => (string) $value,
             };
         }
-        if ($key === 'stage') {
+        if (in_array($key, ['stage', 'car_stage'], true)) {
             return self::STAGE_LABELS[(string) $value] ?? (string) $value;
+        }
+        if ($key === 'service_type') {
+            return match ($value) {
+                'property' => 'إيجار عقاري',
+                'car' => 'تأجير سيارة',
+                default => (string) $value,
+            };
+        }
+        if ($key === 'car_driver_option') {
+            return match ($value) {
+                'with_driver' => 'بسائق',
+                'without_driver' => 'بدون سائق',
+                default => (string) $value,
+            };
+        }
+        if ($key === 'car_budget_basis') {
+            return CarRentalBudgetBasis::tryFrom((string) $value)?->label() ?? (string) $value;
         }
         if ($key === 'outcome') {
             return match ($value) {

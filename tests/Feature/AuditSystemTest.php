@@ -83,6 +83,20 @@ class AuditSystemTest extends TestCase
             'created_at' => now(),
         ]);
 
+        $carCreateEvent = AuditEvent::query()->create([
+            'actor_user_id' => $manager->id,
+            'department' => Department::Rental->value,
+            'event_key' => 'request.created',
+            'subject_type' => RentalRequest::class,
+            'subject_id' => $request->id,
+            'after_values' => [
+                'stage' => 'unit_search',
+                'car_stage' => 'car_intake',
+                'service_type' => 'car',
+            ],
+            'created_at' => now(),
+        ]);
+
         $archiveCustomerEvent = AuditEvent::query()->create([
             'actor_user_id' => $manager->id,
             'department' => Department::Rental->value,
@@ -134,19 +148,27 @@ class AuditSystemTest extends TestCase
 
         Livewire::actingAs($manager)
             ->test(ListRentalAuditEvents::class)
-            ->assertCanSeeTableRecords([$stageEvent, $archiveCustomerEvent, $areaEvent, $closeReasonEvent])
+            ->assertCanSeeTableRecords([$stageEvent, $carCreateEvent, $archiveCustomerEvent, $areaEvent, $closeReasonEvent])
             ->assertTableColumnFormattedStateSet('subject_id', 'طلب '.RecordCode::request(Department::Rental, $request->id), $stageEvent)
             ->assertTableColumnFormattedStateSet('subject_id', 'عميل '.RecordCode::customer(Department::Rental, $customer->id), $archiveCustomerEvent)
             ->assertTableColumnFormattedStateSet('subject_id', 'منطقة #7', $areaEvent)
             ->assertTableColumnFormattedStateSet('subject_id', 'تصنيف إغلاق #3', $closeReasonEvent)
             ->assertTableColumnFormattedStateSet('before_values', 'من: استقبال', $stageEvent)
             ->assertTableColumnFormattedStateSet('after_values', 'إلى: ترشيح', $stageEvent)
+            ->assertTableColumnFormattedStateSet('after_values', 'مرحلة السيارة: استقبال، نوع الخدمة: تأجير سيارة', $carCreateEvent)
             ->assertSee('من: استقبال')
             ->assertSee('إلى: ترشيح')
             ->assertDontSee('—، —')
             ->assertSee('أرشفة عميل')
             ->assertSee('أرشفة منطقة')
             ->callAction(TestAction::make('viewDetails')->table($stageEvent))
+            ->assertHasNoTableActionErrors();
+
+        Livewire::actingAs($manager)
+            ->test(ListRentalAuditEvents::class)
+            ->callAction(TestAction::make('viewDetails')->table($carCreateEvent))
+            ->assertSee('مرحلة السيارة: استقبال')
+            ->assertSee('نوع الخدمة: تأجير سيارة')
             ->assertHasNoTableActionErrors();
     }
 

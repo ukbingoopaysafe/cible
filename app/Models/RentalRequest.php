@@ -2,14 +2,18 @@
 
 namespace App\Models;
 
+use App\Enums\CarRentalBudgetBasis;
+use App\Enums\CarRentalDriverOption;
+use App\Enums\CarRentalRequestStage;
 use App\Enums\ContactParty;
 use App\Enums\FloorPreference;
-use App\Enums\RequestClientCategory;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RentalRequestStage;
 use App\Enums\RentalTerm;
-use App\Enums\RequestUnitType;
+use App\Enums\RequestClientCategory;
 use App\Enums\RequestOutcome;
 use App\Enums\RequestStatus;
+use App\Enums\RequestUnitType;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -23,6 +27,14 @@ class RentalRequest extends Model
     {
         return [
             'contact_party' => ContactParty::class,
+            'service_type' => RentalRequestServiceType::class,
+            'car_stage' => CarRentalRequestStage::class,
+            'car_driver_option' => CarRentalDriverOption::class,
+            'car_budget_basis' => CarRentalBudgetBasis::class,
+            'car_pickup_date' => 'date',
+            'car_return_date' => 'date',
+            'car_budget_declared' => 'decimal:2',
+            'car_budget_targeted' => 'decimal:2',
             'status' => RequestStatus::class,
             'stage' => RentalRequestStage::class,
             'outcome' => RequestOutcome::class,
@@ -44,6 +56,16 @@ class RentalRequest extends Model
             'broker_phone_numbers_snapshot' => 'array',
             'lead_source_referrer_unknown' => 'boolean',
         ];
+    }
+
+    public function includesPropertyRental(): bool
+    {
+        return ($this->service_type ?? RentalRequestServiceType::Property)->includesProperty();
+    }
+
+    public function includesCarRental(): bool
+    {
+        return ($this->service_type ?? RentalRequestServiceType::Property)->includesCar();
     }
 
     public function customer(): BelongsTo
@@ -86,7 +108,7 @@ class RentalRequest extends Model
         return $this->hasMany(RentalActivity::class, 'rental_request_id');
     }
 
-    public function deal(): \Illuminate\Database\Eloquent\Relations\HasOne
+    public function deal(): HasOne
     {
         return $this->hasOne(RentalDeal::class, 'request_id');
     }

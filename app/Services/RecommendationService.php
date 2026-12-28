@@ -459,6 +459,9 @@ class RecommendationService
 
     private function ensureOpen(Model $request): void
     {
+        if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
+            throw ValidationException::withMessages(['request' => 'لا يمكن تسجيل ترشيحات أو معاينات لطلب سيارة فقط.']);
+        }
         if ($request->status->value !== 'active') {
             throw ValidationException::withMessages(['request' => 'لا يمكن تسجيل ترشيحات أو معاينات لطلب غير نشط.']);
         }

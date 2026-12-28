@@ -75,6 +75,9 @@ class DealService
 
         return DB::transaction(function () use ($actor, $department, $requestId, $requestClass, $dealClass, $sellerPhone, $validated): Model {
             $request = $requestClass::query()->lockForUpdate()->findOrFail($requestId);
+            if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
+                throw ValidationException::withMessages(['request' => 'لا يمكن إنشاء صفقة عقارية من طلب سيارة فقط.']);
+            }
             if ($request->status !== RequestStatus::Closed || $request->outcome !== RequestOutcome::Successful) {
                 throw ValidationException::withMessages(['request' => 'لا يمكن إنشاء صفقة إلا من طلب مغلق بنتيجة ناجحة.']);
             }

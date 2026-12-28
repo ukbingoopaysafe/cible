@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\CarRentalBudgetBasis;
+use App\Enums\CarRentalDriverOption;
+use App\Enums\CarRentalRequestStage;
 use App\Enums\ContactParty;
 use App\Enums\Department;
 use App\Enums\ElectricityMeterType;
@@ -9,6 +12,7 @@ use App\Enums\FinishingLevel;
 use App\Enums\FloorPreference;
 use App\Enums\LeadSourceType;
 use App\Enums\RentalFurnishingType;
+use App\Enums\RentalRequestServiceType;
 use App\Enums\RentalRequestStage;
 use App\Enums\RentalTerm;
 use App\Enums\RequestClientCategory;
@@ -290,13 +294,37 @@ class RequestService
             'other_requirements', 'notes',
         ];
         $editable = $department === Department::Rental
-            ? [...$editable, 'bedrooms', 'occupants', 'rental_term', 'rental_term_count', 'finishing', 'finishing_other', 'floor_preference', 'elevator_required']
+            ? [...$editable, 'bedrooms', 'occupants', 'rental_term', 'rental_term_count', 'finishing', 'finishing_other', 'floor_preference', 'elevator_required', 'car_driver_option', 'car_pickup_date', 'car_return_date', 'car_type_preference', 'car_budget_declared', 'car_budget_targeted', 'car_budget_currency', 'car_budget_basis']
             : [...$editable, 'area_min', 'area_max', 'occupants', 'bedrooms', 'bathrooms', 'building_year', 'elevator_required', 'water_meter', 'electricity_meter_type', 'gas_available'];
+        if ($request instanceof RentalRequest && array_key_exists('service_type', $data)) {
+            $requestedServiceType = RentalRequestServiceType::tryFrom((string) $data['service_type']);
+            $currentServiceType = $request->service_type ?? RentalRequestServiceType::Property;
+
+            if ($requestedServiceType !== $currentServiceType) {
+                throw ValidationException::withMessages(['service_type' => 'نوع الخدمة ثابت بعد تسجيل الطلب. أنشئ طلبًا منفصلًا للخدمة الأخرى.']);
+            }
+        }
         $submitted = array_intersect_key($data, array_flip($editable));
         $data = array_replace(
             array_intersect_key($request->getAttributes(), array_flip($editable)),
             $submitted,
         );
+        $serviceType = $department === Department::Rental
+            ? ($request->service_type ?? RentalRequestServiceType::Property)
+            : null;
+
+        if ($serviceType !== null) {
+            if (! $serviceType->includesProperty()) {
+                foreach (['area_id', 'client_category', 'unit_type', 'unit_type_other', 'bedrooms', 'occupants', 'rental_term', 'rental_term_count', 'finishing', 'finishing_other', 'floor_preference', 'elevator_required', 'budget_declared', 'budget_targeted', 'budget_currency'] as $field) {
+                    $data[$field] = null;
+                }
+            }
+            if (! $serviceType->includesCar()) {
+                foreach (['car_driver_option', 'car_pickup_date', 'car_return_date', 'car_type_preference', 'car_budget_declared', 'car_budget_targeted', 'car_budget_currency', 'car_budget_basis'] as $field) {
+                    $data[$field] = null;
+                }
+            }
+        }
 
         if (! array_key_exists('contact_party', $submitted)) {
             if (! empty($data['customer_id']) && empty($data['broker_id'])) {
@@ -322,7 +350,11 @@ class RequestService
         $rules = [
             'customer_id' => ['nullable', 'integer', Rule::exists($classes['customer']::query()->getModel()->getTable(), 'id')],
             'broker_id' => ['nullable', 'integer', Rule::exists($classes['broker']::query()->getModel()->getTable(), 'id')],
-            'area_id' => ['required', 'integer', Rule::exists($classes['area_table'], 'id')],
+            'area_id' => [
+                $department === Department::Rental && $serviceType?->includesProperty() === false ? 'nullable' : 'required',
+                'integer',
+                Rule::exists($classes['area_table'], 'id'),
+            ],
             'contact_party' => ['nullable', Rule::enum(ContactParty::class)],
             'client_category' => ['nullable', Rule::enum(RequestClientCategory::class)],
             'unit_type' => ['nullable', Rule::enum(RequestUnitType::class)],
@@ -336,6 +368,14 @@ class RequestService
 
         if ($department === Department::Rental) {
             $rules += [
+                'car_driver_option' => [$serviceType?->includesCar() ? 'required' : 'nullable', Rule::enum(CarRentalDriverOption::class)],
+                'car_pickup_date' => ['nullable', 'date'],
+                'car_return_date' => ['nullable', 'date', ...(filled($data['car_pickup_date'] ?? null) ? ['after_or_equal:car_pickup_date'] : [])],
+                'car_type_preference' => ['nullable', 'string', 'max:255'],
+                'car_budget_declared' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
+                'car_budget_targeted' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
+                'car_budget_currency' => ['nullable', Rule::in(['EGP', 'USD'])],
+                'car_budget_basis' => [$serviceType?->includesCar() && (filled($data['car_budget_declared'] ?? null) || filled($data['car_budget_targeted'] ?? null)) ? 'required' : 'nullable', Rule::enum(CarRentalBudgetBasis::class)],
                 'bedrooms' => ['nullable', 'integer', 'min:1', 'max:100'],
                 'occupants' => ['nullable', 'integer', 'min:1', 'max:1000'],
                 'rental_term' => ['nullable', Rule::enum(RentalTerm::class)],
@@ -360,8 +400,10 @@ class RequestService
             ];
         }
 
-        $validator = Validator::make($data, $rules);
-        $validator->after(function ($validator) use ($data, $classes, $department, $request, $submitted): void {
+        $validator = Validator::make($data, $rules, [
+            'car_return_date.after_or_equal' => 'يجب ألا يسبق تاريخ إعادة السيارة تاريخ استلامها.',
+        ]);
+        $validator->after(function ($validator) use ($data, $classes, $department, $request, $serviceType): void {
             $customerId = $data['customer_id'];
             $brokerId = $data['broker_id'];
             $contactParty = $data['contact_party'];
@@ -384,21 +426,23 @@ class RequestService
             if ($customerId && ! $classes['customer']::query()->whereKey($customerId)->exists() && ! $currentCustomerIsArchived) {
                 $validator->errors()->add('customer_id', 'العميل غير موجود في هذا القسم.');
             }
-            $currentAreaIsArchived = (int) $request->area_id === (int) ($data['area_id'] ?? 0)
-                && $classes['area']::withTrashed()->whereKey($data['area_id'])->whereNotNull('deleted_at')->exists();
-            if (! $classes['area']::query()->whereKey($data['area_id'])->exists() && ! $currentAreaIsArchived) {
-                $validator->errors()->add('area_id', 'المنطقة غير متاحة للطلبات الجديدة.');
+            if (filled($data['area_id'] ?? null)) {
+                $currentAreaIsArchived = (int) $request->area_id === (int) $data['area_id']
+                    && $classes['area']::withTrashed()->whereKey($data['area_id'])->whereNotNull('deleted_at')->exists();
+                if (! $classes['area']::query()->whereKey($data['area_id'])->exists() && ! $currentAreaIsArchived) {
+                    $validator->errors()->add('area_id', 'المنطقة غير متاحة للطلبات الجديدة.');
+                }
             }
             if ($brokerId && ! $classes['broker']::query()->whereKey($brokerId)->exists()) {
                 $validator->errors()->add('broker_id', 'الوسيط غير موجود في هذا القسم.');
             }
-            if ($data['unit_type'] === RequestUnitType::Other->value && empty($data['unit_type_other'])) {
+            if ($serviceType?->includesProperty() && $data['unit_type'] === RequestUnitType::Other->value && empty($data['unit_type_other'])) {
                 $validator->errors()->add('unit_type_other', 'اكتب نوع الوحدة عند اختيار «أخرى».');
             }
-            if ($data['unit_type'] !== RequestUnitType::Other->value && ! empty($data['unit_type_other'])) {
+            if ($serviceType?->includesProperty() && $data['unit_type'] !== RequestUnitType::Other->value && ! empty($data['unit_type_other'])) {
                 $validator->errors()->add('unit_type_other', 'يُستخدم هذا الوصف مع نوع الوحدة «أخرى» فقط.');
             }
-            if ($department === Department::Rental) {
+            if ($department === Department::Rental && $serviceType?->includesProperty()) {
                 $finishing = $data['finishing'] ?? null;
                 $isNewFurnishing = filled($finishing) && array_key_exists($finishing, RentalFurnishingType::options());
                 $isUnchangedLegacy = filled($finishing)
@@ -414,9 +458,10 @@ class RequestService
                 if ($finishing !== RentalFurnishingType::Other->value && ! empty($data['finishing_other'])) {
                     $validator->errors()->add('finishing_other', 'يُستخدم هذا الوصف مع نوع الفرش «أخرى» فقط.');
                 }
-            } elseif ($data['area_min'] && $data['area_max'] && $data['area_min'] > $data['area_max']) {
+            } elseif ($department !== Department::Rental && $data['area_min'] && $data['area_max'] && $data['area_min'] > $data['area_max']) {
                 $validator->errors()->add('area_max', 'يجب ألا تقل المساحة القصوى عن المساحة الدنيا.');
             }
+
         });
 
         $attributes = [...$validator->validate(), ...$leadSourceData];
@@ -426,6 +471,14 @@ class RequestService
         $attributes['budget_currency'] = ($attributes['budget_declared'] || $attributes['budget_targeted'])
             ? ($attributes['budget_currency'] ?: 'EGP')
             : null;
+        if ($department === Department::Rental) {
+            $attributes['car_budget_currency'] = ($attributes['car_budget_declared'] || $attributes['car_budget_targeted'])
+                ? ($attributes['car_budget_currency'] ?: 'EGP')
+                : null;
+            $attributes['car_budget_basis'] = ($attributes['car_budget_declared'] || $attributes['car_budget_targeted'])
+                ? $attributes['car_budget_basis']
+                : null;
+        }
 
         $before = [];
         $after = [];
@@ -443,8 +496,29 @@ class RequestService
             return $request;
         }
 
-        return DB::transaction(function () use ($classes, $requestId, $attributes, $before, $after, $department, $actor): Model {
+        return DB::transaction(function () use ($classes, $requestId, $attributes, $department, $actor, $serviceType): Model {
             $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
+            if ($request instanceof RentalRequest
+                && $serviceType !== null
+                && ($request->service_type ?? RentalRequestServiceType::Property) !== $serviceType) {
+                throw ValidationException::withMessages(['service_type' => 'تغير نوع الطلب أثناء التعديل. أعد فتح الطلب وراجع بياناته قبل الحفظ.']);
+            }
+
+            $before = [];
+            $after = [];
+            foreach ($attributes as $key => $value) {
+                $current = $this->normalizeAuditComparisonValue($key, $request->getAttribute($key));
+                $normalized = $this->normalizeAuditComparisonValue($key, $value);
+                if ($current !== $normalized) {
+                    $before[$key] = $current;
+                    $after[$key] = $normalized;
+                }
+            }
+
+            if ($after === []) {
+                return $request;
+            }
+
             $request->fill($attributes);
             $request->save();
             $auditEvent = AuditEvent::query()->create([
@@ -471,13 +545,33 @@ class RequestService
 
         $classes = $this->classesFor($department);
         $data['owner_user_id'] ??= $actor->id;
+        $serviceType = null;
+        if ($department === Department::Rental) {
+            $data['service_type'] ??= RentalRequestServiceType::Property->value;
+            $serviceType = RentalRequestServiceType::tryFrom((string) $data['service_type']) ?? RentalRequestServiceType::Property;
+            $data['car_stage'] = $serviceType->includesCar() ? CarRentalRequestStage::Intake->value : null;
+            if (! $serviceType->includesProperty()) {
+                foreach (['area_id', 'client_category', 'unit_type', 'unit_type_other', 'bedrooms', 'occupants', 'rental_term', 'rental_term_count', 'finishing', 'finishing_other', 'floor_preference', 'elevator_required', 'budget_declared', 'budget_targeted', 'budget_currency'] as $field) {
+                    $data[$field] = null;
+                }
+            }
+            if (! $serviceType->includesCar()) {
+                foreach (['car_stage', 'car_driver_option', 'car_pickup_date', 'car_return_date', 'car_type_preference', 'car_budget_declared', 'car_budget_targeted', 'car_budget_currency', 'car_budget_basis'] as $field) {
+                    $data[$field] = null;
+                }
+            }
+        }
 
         $leadSourceData = app(LeadSourceAttributionValidator::class)->validateForCreate($department, $data);
 
         $rules = [
             'customer_id' => ['nullable', 'integer', Rule::exists($classes['customer']::query()->getModel()->getTable(), 'id')],
             'broker_id' => ['nullable', 'integer', Rule::exists($classes['broker']::query()->getModel()->getTable(), 'id')],
-            'area_id' => ['required', 'integer', Rule::exists($classes['area_table'], 'id')],
+            'area_id' => [
+                $department === Department::Rental && $serviceType?->includesProperty() === false ? 'nullable' : 'required',
+                'integer',
+                Rule::exists($classes['area_table'], 'id'),
+            ],
             'owner_user_id' => ['required', 'integer', 'exists:users,id'],
             'contact_party' => ['nullable', Rule::enum(ContactParty::class)],
             'client_category' => ['nullable', Rule::enum(RequestClientCategory::class)],
@@ -485,11 +579,21 @@ class RequestService
             'notes' => ['nullable', 'string', 'max:10000'],
             'budget_declared' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
             'budget_targeted' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
-            'budget_currency' => ['sometimes', Rule::in(['EGP', 'USD'])],
+            'budget_currency' => ['sometimes', 'nullable', Rule::in(['EGP', 'USD'])],
         ];
 
         if ($department === Department::Rental) {
             $rules += [
+                'service_type' => ['required', Rule::enum(RentalRequestServiceType::class)],
+                'car_stage' => [$serviceType?->includesCar() ? 'required' : 'nullable', Rule::enum(CarRentalRequestStage::class)],
+                'car_driver_option' => [$serviceType?->includesCar() ? 'required' : 'nullable', Rule::enum(CarRentalDriverOption::class)],
+                'car_pickup_date' => ['nullable', 'date'],
+                'car_return_date' => ['nullable', 'date', ...(filled($data['car_pickup_date'] ?? null) ? ['after_or_equal:car_pickup_date'] : [])],
+                'car_type_preference' => ['nullable', 'string', 'max:255'],
+                'car_budget_declared' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
+                'car_budget_targeted' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999999.99'],
+                'car_budget_currency' => ['nullable', Rule::in(['EGP', 'USD'])],
+                'car_budget_basis' => [$serviceType?->includesCar() && (filled($data['car_budget_declared'] ?? null) || filled($data['car_budget_targeted'] ?? null)) ? 'required' : 'nullable', Rule::enum(CarRentalBudgetBasis::class)],
                 'unit_type' => ['nullable', Rule::enum(RequestUnitType::class)],
                 'unit_type_other' => ['nullable', 'string', 'max:255'],
                 'bedrooms' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -520,7 +624,9 @@ class RequestService
             ];
         }
 
-        $validator = Validator::make($data, $rules);
+        $validator = Validator::make($data, $rules, [
+            'car_return_date.after_or_equal' => 'يجب ألا يسبق تاريخ إعادة السيارة تاريخ استلامها.',
+        ]);
         $validator->after(function ($validator) use ($data, $actor, $department, $classes): void {
             $customerId = $data['customer_id'] ?? null;
             $brokerId = $data['broker_id'] ?? null;
@@ -559,7 +665,7 @@ class RequestService
             if ($customerId && ! $classes['customer']::query()->whereKey($customerId)->exists()) {
                 $validator->errors()->add('customer_id', 'العميل غير موجود في هذا القسم.');
             }
-            if (! $classes['area']::query()->whereKey($data['area_id'])->exists()) {
+            if (filled($data['area_id'] ?? null) && ! $classes['area']::query()->whereKey($data['area_id'])->exists()) {
                 $validator->errors()->add('area_id', 'المنطقة غير متاحة للطلبات الجديدة.');
             }
             if ($brokerId && ! $classes['broker']::query()->whereKey($brokerId)->exists()) {
@@ -595,6 +701,14 @@ class RequestService
         } else {
             $request->budget_currency = null;
         }
+        if ($request instanceof RentalRequest) {
+            $request->car_budget_currency = (! empty($attributes['car_budget_declared']) || ! empty($attributes['car_budget_targeted']))
+                ? (($attributes['car_budget_currency'] ?? null) ?: 'EGP')
+                : null;
+            $request->car_budget_basis = (! empty($attributes['car_budget_declared']) || ! empty($attributes['car_budget_targeted']))
+                ? $attributes['car_budget_basis']
+                : null;
+        }
 
         if (! $request->contact_party) {
             $request->contact_party = $request->customer_id
@@ -607,14 +721,32 @@ class RequestService
             if ($request->customer_id) {
                 app(CustomerFollowUpService::class)->retireLegacyCaseReminder($department, (int) $request->customer_id);
             }
-            $this->recordStageChange($department, $request, null, 'unit_search', $actor);
-            $auditEvent = $this->recordAuditEvent($actor, $department, 'request.created', $request, null, [
-                'status' => RequestStatus::Active->value,
-                'stage' => $request->stage->value,
+            if ($request instanceof RentalRequest) {
+                if ($request->includesPropertyRental()) {
+                    $this->recordStageChange($department, $request, null, RentalRequestStage::UnitSearch->value, $actor);
+                }
+                if ($request->includesCarRental() && $request->car_stage !== null) {
+                    $this->recordStageChange($department, $request, null, $request->car_stage->value, $actor, field: 'car_stage');
+                }
+            } else {
+                $this->recordStageChange($department, $request, null, ResaleRequestStage::UnitSearch->value, $actor);
+            }
+            $afterValues = ['status' => RequestStatus::Active->value];
+            if (! ($request instanceof RentalRequest) || $request->includesPropertyRental()) {
+                $afterValues['stage'] = $request->stage?->value;
+            }
+            if ($request instanceof RentalRequest && $request->includesCarRental()) {
+                $afterValues['car_stage'] = $request->car_stage?->value;
+            }
+            if ($request instanceof RentalRequest) {
+                $afterValues['service_type'] = $request->service_type?->value;
+            }
+            $afterValues += [
                 'customer_id' => $request->customer_id,
                 'broker_id' => $request->broker_id,
                 'owner_user_id' => $request->owner_user_id,
-            ], null);
+            ];
+            $auditEvent = $this->recordAuditEvent($actor, $department, 'request.created', $request, null, $afterValues, null);
             app(WorkflowNotificationService::class)->notifyAssignment($request, $auditEvent);
 
             return $request;
@@ -732,6 +864,9 @@ class RequestService
             if ($request->status !== RequestStatus::Active) {
                 throw ValidationException::withMessages(['stage' => 'يمكن تغيير مرحلة الطلب النشط فقط.']);
             }
+            if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
+                throw ValidationException::withMessages(['stage' => 'طلب السيارة فقط لا يستخدم مراحل الإيجار العقاري.']);
+            }
 
             $from = $request->stage->value;
             if ($from === $validated['stage']) {
@@ -746,6 +881,37 @@ class RequestService
         });
     }
 
+    public function changeCarStage(User $actor, int $requestId, string $stage, ?string $notes = null): RentalRequest
+    {
+        $department = Department::Rental;
+        $this->authorizeDepartment($actor, $department);
+        $validated = Validator::make(['car_stage' => $stage, 'notes' => $notes], [
+            'car_stage' => ['required', Rule::enum(CarRentalRequestStage::class)],
+            'notes' => ['nullable', 'string', 'max:10000'],
+        ])->validate();
+
+        return DB::transaction(function () use ($actor, $requestId, $validated, $department): RentalRequest {
+            $request = RentalRequest::query()->lockForUpdate()->findOrFail($requestId);
+            if (! $request->includesCarRental()) {
+                throw ValidationException::withMessages(['car_stage' => 'الطلب لا يتضمن خدمة تأجير سيارة.']);
+            }
+            if ($request->status !== RequestStatus::Active) {
+                throw ValidationException::withMessages(['car_stage' => 'يمكن تغيير مرحلة خدمة السيارة في الطلب النشط فقط.']);
+            }
+
+            $from = $request->car_stage?->value;
+            if ($from === $validated['car_stage']) {
+                return $request;
+            }
+
+            $request->car_stage = $validated['car_stage'];
+            $request->save();
+            $this->recordStageChange($department, $request, $from, $validated['car_stage'], $actor, $validated['notes'] ?? null, 'car_stage');
+
+            return $request;
+        });
+    }
+
     public function pause(
         User $actor,
         Department $department,
@@ -754,8 +920,7 @@ class RequestService
         string $resumeAt,
         ?string $resumeFollowUpAt = null,
         ?string $notes = null,
-    ): Model
-    {
+    ): Model {
         $this->authorizeDepartment($actor, $department);
         $validated = Validator::make([
             'pause_reason' => $pauseReason,
@@ -853,13 +1018,34 @@ class RequestService
 
         $reassignmentClass = $this->reassignmentClassFor($department);
 
-        return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $validated, $department, $actor): Model {
+        return DB::transaction(function () use ($classes, $reassignmentClass, $requestId, $validated, $department, $actor, $reason): Model {
             $request = $classes['request']::query()->lockForUpdate()->findOrFail($requestId);
             if ($request->status === RequestStatus::Closed) {
                 throw ValidationException::withMessages(['status' => 'الطلب مغلق بالفعل.']);
             }
             if ($reassignmentClass::query()->where('request_id', $requestId)->where('status', 'pending')->exists()) {
                 throw ValidationException::withMessages(['status' => 'احسم طلب إعادة التعيين المعلق قبل إغلاق الطلب.']);
+            }
+            if ($reason?->key === 'car_unavailable' && ! ($request instanceof RentalRequest && $request->includesCarRental())) {
+                throw ValidationException::withMessages(['outcome_reason_id' => 'هذا التصنيف مخصص لطلبات تأجير السيارة.']);
+            }
+            if ($request instanceof RentalRequest && ! $request->includesPropertyRental()
+                && in_array($reason?->key, ['area_mismatch', 'no_suitable_unit'], true)) {
+                throw ValidationException::withMessages(['outcome_reason_id' => 'اختر تصنيفًا مناسبًا لطلب تأجير السيارة.']);
+            }
+            if ($request instanceof RentalRequest && $request->includesCarRental()) {
+                $terminalCarStages = [CarRentalRequestStage::Rented, CarRentalRequestStage::Unfulfilled];
+                if (! in_array($request->car_stage, $terminalCarStages, true)) {
+                    throw ValidationException::withMessages(['outcome' => 'حدّث مرحلة خدمة السيارة إلى «تم التأجير» أو «لم يتم التأجير» قبل إغلاق الطلب.']);
+                }
+                if ($request->service_type === RentalRequestServiceType::Car) {
+                    $stageMatchesOutcome = $validated['outcome'] === RequestOutcome::Successful->value
+                        ? $request->car_stage === CarRentalRequestStage::Rented
+                        : $request->car_stage === CarRentalRequestStage::Unfulfilled;
+                    if (! $stageMatchesOutcome) {
+                        throw ValidationException::withMessages(['outcome' => 'يجب أن تطابق نتيجة الطلب حالة تأجير السيارة.']);
+                    }
+                }
             }
 
             $from = $request->status;
@@ -921,7 +1107,7 @@ class RequestService
         };
     }
 
-    private function recordStageChange(Department $department, Model $request, ?string $from, string $to, User $actor, ?string $notes = null): void
+    private function recordStageChange(Department $department, Model $request, ?string $from, string $to, User $actor, ?string $notes = null, string $field = 'stage'): void
     {
         DB::table($department === Department::Rental ? 'rental_request_stage_histories' : 'resale_request_stage_histories')->insert([
             'request_id' => $request->getKey(),
@@ -931,9 +1117,9 @@ class RequestService
             'notes' => $notes,
             'created_at' => now(),
         ]);
-        $auditEvent = $this->recordAuditEvent($actor, $department, 'request.stage_changed', $request,
-            ['stage' => $from], ['stage' => $to], null);
-        app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, 'تغيير مرحلة الطلب', $auditEvent, ['stage' => $to]);
+        $auditEvent = $this->recordAuditEvent($actor, $department, $field === 'car_stage' ? 'request.car_stage_changed' : 'request.stage_changed', $request,
+            [$field => $from], [$field => $to], $notes);
+        app(WorkflowNotificationService::class)->notifyRequestAction($request, $actor, $field === 'car_stage' ? 'تغيير مرحلة خدمة السيارة' : 'تغيير مرحلة الطلب', $auditEvent, [$field => $to]);
     }
 
     private function recordStatusChange(Department $department, Model $request, RequestStatus $from, RequestStatus $to, User $actor, ?string $notes = null): AuditEvent
@@ -946,6 +1132,7 @@ class RequestService
             'notes' => $notes,
             'created_at' => now(),
         ]);
+
         return $this->recordAuditEvent($actor, $department, 'request.status_changed', $request,
             ['status' => $from->value],
             ['status' => $to->value, ...($to === RequestStatus::Closed ? ['outcome' => $request->outcome?->value] : [])],
@@ -991,12 +1178,40 @@ class RequestService
             return null;
         }
 
-        foreach (['notes', 'other_requirements', 'outcome_reason_text', 'outcome_notes', 'lead_source_other', 'lead_source_referrer_name', 'unit_type_other', 'finishing_other'] as $field) {
+        foreach (['notes', 'other_requirements', 'outcome_reason_text', 'outcome_notes', 'lead_source_other', 'lead_source_referrer_name', 'unit_type_other', 'finishing_other', 'car_type_preference'] as $field) {
             if (array_key_exists($field, $values) && filled($values[$field])) {
                 $values[$field] = '[تغير النص؛ المحتوى محفوظ في سجل الطلب]';
             }
         }
 
         return $values;
+    }
+
+    private function normalizeAuditComparisonValue(string $key, mixed $value): mixed
+    {
+        if ($value instanceof \BackedEnum) {
+            return $value->value;
+        }
+
+        if ($value === null) {
+            return null;
+        }
+
+        if (in_array($key, ['car_pickup_date', 'car_return_date'], true)) {
+            return $value instanceof \DateTimeInterface
+                ? $value->format('Y-m-d')
+                : substr((string) $value, 0, 10);
+        }
+
+        if (in_array($key, ['budget_declared', 'budget_targeted', 'car_budget_declared', 'car_budget_targeted'], true)
+            && is_numeric($value)) {
+            return number_format((float) $value, 2, '.', '');
+        }
+
+        if (is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+
+        return is_scalar($value) ? (string) $value : $value;
     }
 }
