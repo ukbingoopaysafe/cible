@@ -8,6 +8,7 @@ use App\Enums\RequestStatus;
 use App\Models\AuditEvent;
 use App\Models\RentalDeal;
 use App\Models\RentalDealRenewal;
+use App\Models\RentalRecommendation;
 use App\Models\RentalRequest;
 use App\Models\ResaleDeal;
 use App\Models\ResaleRequest;
@@ -39,6 +40,7 @@ class DealService
             'unit_type' => ['nullable', 'string', 'max:80'],
             'unit_area' => ['nullable', 'numeric', 'gt:0', 'max:99999999.99'],
             'unit_location' => ['nullable', 'string', 'max:255'],
+            'recommendation_id' => [$department === Department::Rental ? 'nullable' : 'prohibited', 'integer'],
             'contact_representative' => ['nullable', 'string', 'max:160'],
             'field_agent_name' => ['nullable', 'string', 'max:160'],
             'notes' => ['nullable', 'string', 'max:10000'],
@@ -86,7 +88,28 @@ class DealService
                 throw ValidationException::withMessages(['request' => 'يوجد بالفعل سجل صفقة مرتبط بهذا الطلب.']);
             }
 
+            $recommendation = null;
+            if ($department === Department::Rental && filled($validated['recommendation_id'] ?? null)) {
+                $recommendation = RentalRecommendation::query()
+                    ->where('id', (int) $validated['recommendation_id'])
+                    ->where('request_id', $request->id)
+                    ->first();
+
+                if (! $recommendation) {
+                    throw ValidationException::withMessages(['recommendation_id' => 'الترشيح المحدد لا ينتمي إلى هذا الطلب.']);
+                }
+            }
+
+            $unitCode = $validated['unit_code'] ?? null;
+            if (blank($unitCode) && $recommendation) {
+                $candidateCode = $recommendation->listing_code ?: $recommendation->unit_code;
+                if (filled($candidateCode) && preg_match('/^[0-9]+$/', (string) $candidateCode)) {
+                    $unitCode = (string) $candidateCode;
+                }
+            }
+
             $rentalFields = $department === Department::Rental ? [
+                'recommendation_id' => $recommendation?->id,
                 'rental_term' => $validated['rental_term'] ?? $request->rental_term?->value,
                 'rental_term_count' => $validated['rental_term_count'] ?? $request->rental_term_count,
                 'payment_schedule' => $validated['payment_schedule'] ?? 'monthly',
@@ -102,15 +125,19 @@ class DealService
                 'deal_date' => $validated['deal_date'],
                 'agreed_total_value' => $validated['agreed_total_value'],
                 'currency' => $validated['currency'],
-                'unit_code' => $validated['unit_code'] ?? null,
-                'unit_type' => $validated['unit_type'] ?? null,
-                'unit_area' => $validated['unit_area'] ?? null,
-                'unit_location' => $validated['unit_location'] ?? null,
+                'unit_code' => $unitCode,
+                'unit_type' => $validated['unit_type'] ?? $recommendation?->unit_type,
+                'unit_area' => $validated['unit_area'] ?? $recommendation?->unit_area,
+                'unit_location' => $validated['unit_location'] ?? $recommendation?->location_description,
                 'contact_representative' => $validated['contact_representative'] ?? null,
                 'field_agent_name' => $validated['field_agent_name'] ?? null,
                 'notes' => $validated['notes'] ?? null,
                 ...$rentalFields,
             ]);
+
+            if ($deal instanceof RentalDeal) {
+                $deal->syncEffectiveEndDate();
+            }
 
             foreach ($validated['commissions'] ?? [] as $commission) {
                 $deal->commissions()->create($commission);
@@ -185,6 +212,9 @@ class DealService
                 'notes' => $validated['notes'] ?? null,
                 'created_by' => $actor->id,
             ]);
+
+            $deal->unsetRelation('renewals');
+            $deal->syncEffectiveEndDate();
 
             AuditEvent::query()->create([
                 'actor_user_id' => $actor->id,

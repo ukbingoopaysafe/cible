@@ -190,6 +190,10 @@ final class RequestFormSchema
                             );
                         })
                         ->live(),
+                    TextInput::make('client_nationality')
+                        ->label('جنسية العميل (اختياري لطلبات الوسيط فقط)')
+                        ->maxLength(100)
+                        ->visible(fn (Get $get): bool => filled($get('broker_id')) && blank($get('customer_id'))),
                     Placeholder::make('broker_dealing_method_preview')
                         ->label('بيانات التعامل مع الوسيط')
                         ->content(function (Get $get) use ($brokerClass): string {

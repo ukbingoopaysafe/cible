@@ -60,7 +60,7 @@ abstract class CustomerFollowUpResource extends Resource
         $actor = auth()->user();
 
         $query = parent::getEloquentQuery()
-            ->with(['customer.phoneNumbers', 'owner', 'request.broker.phoneNumbers', 'deal', 'activities.actor', 'activities.deal'])
+            ->with(['customer.phoneNumbers', 'owner', 'request.broker.phoneNumbers', 'deal.commissions', 'deal.renewals.creator', 'activities.actor', 'activities.deal'])
             ->withCount('activities')
             ->where(function (Builder $query): Builder {
                 return $query->whereNull('legacy_customer_id')
@@ -276,6 +276,19 @@ abstract class CustomerFollowUpResource extends Resource
                     ->searchable(),
             ])))
             ->recordActions([
+                Action::make('viewRequest')
+                    ->label('عرض الطلب')
+                    ->icon('heroicon-o-arrow-top-right-on-square')
+                    ->url(function (Model $record): ?string {
+                        if (! $record->request_id) {
+                            return null;
+                        }
+
+                        return static::department() === Department::Rental
+                            ? \App\Filament\Resources\RentalRequests\RentalRequestResource::getUrl('view', ['record' => $record->request_id])
+                            : \App\Filament\Resources\ResaleRequests\ResaleRequestResource::getUrl('view', ['record' => $record->request_id]);
+                    })
+                    ->visible(fn (Model $record): bool => $record->request_id !== null),
                 Action::make('openWhatsApp')
                     ->label('فتح WhatsApp')
                     ->icon('heroicon-o-chat-bubble-left-right')
@@ -479,13 +492,10 @@ abstract class CustomerFollowUpResource extends Resource
 
     public static function isInRentalPeriod(Model $record): bool
     {
-        if (static::department() !== Department::Rental || $record->category !== CustomerFollowUpCategory::Successful) {
-            return false;
-        }
-
-        $endDate = static::rentalEndDate($record->deal);
-
-        return $endDate !== null && $endDate->greaterThanOrEqualTo(today());
+        return static::department() === Department::Rental
+            && $record->category === CustomerFollowUpCategory::Successful
+            && $record->deal instanceof RentalDeal
+            && $record->deal->isCurrentlyInRentalPeriod();
     }
 
     public static function categoryDisplayLabel(Model $record): string
@@ -549,19 +559,14 @@ abstract class CustomerFollowUpResource extends Resource
         }
 
         if (in_array($value, ['in_rental_period', 'rented_completed'], true)) {
-            $activeDealIds = \App\Models\RentalDeal::query()
-                ->whereNotNull('deal_date')
-                ->whereNotNull('rental_term')
-                ->get(['id', 'deal_date', 'rental_term', 'rental_term_count'])
-                ->filter(fn (\App\Models\RentalDeal $deal): bool => ($end = static::rentalEndDate($deal)) !== null && $end->greaterThanOrEqualTo(today()))
-                ->pluck('id')
-                ->all();
-
+            $today = today()->toDateString();
             $query->where('category', CustomerFollowUpCategory::Successful->value);
 
             return $value === 'in_rental_period'
-                ? $query->whereIn('deal_id', $activeDealIds === [] ? [-1] : $activeDealIds)
-                : ($activeDealIds === [] ? $query : $query->where(fn (Builder $q): Builder => $q->whereNull('deal_id')->orWhereNotIn('deal_id', $activeDealIds)));
+                ? $query->whereHas('deal', fn (Builder $dealQuery): Builder => $dealQuery->whereNotNull('effective_end_date')->whereDate('effective_end_date', '>=', $today))
+                : $query->where(fn (Builder $q): Builder => $q
+                    ->whereNull('deal_id')
+                    ->orWhereHas('deal', fn (Builder $dealQuery): Builder => $dealQuery->whereNull('effective_end_date')->orWhereDate('effective_end_date', '<', $today)));
         }
 
         return $query->where('category', $value);

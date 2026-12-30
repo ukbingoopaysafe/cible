@@ -289,33 +289,21 @@ class FilamentUiAccessTest extends TestCase
 
         $page->callAction(TestAction::make('close')->table($request), [
             'outcome' => 'successful',
-        ])->assertHasNoTableActionErrors();
-
-        $request->refresh();
-        $page->callAction(TestAction::make('createDeal')->table($request), [
             'deal_date' => now()->toDateString(),
             'agreed_total_value' => 180000,
             'currency' => 'EGP',
             'rental_term' => 'yearly',
             'rental_term_count' => 1,
             'payment_schedule' => 'monthly',
-            'commissions' => [[
-                'payer' => 'الشركة',
-                'recipient' => 'الوسيط',
-                'calculation_type' => 'percentage',
-                'agreed_value' => 120,
-            ]],
         ])->assertHasNoTableActionErrors();
+
+        $request->refresh();
 
         $this->assertDatabaseHas('rental_deals', [
             'request_id' => $request->id,
             'agreed_total_value' => 180000,
             'rental_term' => 'yearly',
             'payment_schedule' => 'monthly',
-        ]);
-        $this->assertDatabaseHas('rental_deal_commissions', [
-            'calculation_type' => 'percentage',
-            'agreed_value' => 120,
         ]);
         $this->assertDatabaseHas('rental_aftercare', [
             'customer_id' => $request->customer_id,
@@ -832,23 +820,14 @@ class FilamentUiAccessTest extends TestCase
 
         $page->callAction(TestAction::make('close')->table($request), [
             'outcome' => 'successful',
-        ])->assertHasNoTableActionErrors();
-
-        $page->callAction(TestAction::make('createDeal')->table($request), [
             'deal_date' => now()->toDateString(),
             'agreed_total_value' => 4500000,
             'currency' => 'EGP',
-            'seller_name' => 'مالك الوحدة',
-            'seller_phone' => '0512345678',
-            'seller_phone_country' => 'SA',
         ])->assertHasNoTableActionErrors();
 
         $this->assertDatabaseHas('resale_deals', [
             'request_id' => $request->id,
             'agreed_total_value' => 4500000,
-            'seller_name' => 'مالك الوحدة',
-            'seller_phone' => '+966512345678',
-            'seller_phone_country' => 'SA',
         ]);
         $this->assertDatabaseHas('resale_aftercare', [
             'customer_id' => $request->customer_id,

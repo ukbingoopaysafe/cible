@@ -32,7 +32,7 @@ class CustomerFollowUpService
     {
         $this->authorize($actor, $department);
         $request = $deal->request;
-        if ($deal->customer_id === null || ! $request) {
+        if (! $request || ($deal->customer_id === null && $deal->broker_id === null)) {
             return null;
         }
 
@@ -42,6 +42,9 @@ class CustomerFollowUpService
             ?? $this->createForClosedRequest($actor, $department, $request);
         if (! $profile) {
             return null;
+        }
+        if ($profile->customer_id === null && $deal->customer_id !== null) {
+            $profile->customer_id = $deal->customer_id;
         }
         $profile->deal_id = $deal->id;
         $profile->save();
@@ -90,6 +93,12 @@ class CustomerFollowUpService
                     'category' => $category->value,
                     'owner_user_id' => $profile->owner_user_id,
                 ]);
+            } elseif ($profile->customer_id === null && $request->customer_id !== null) {
+                $profile->customer_id = $request->customer_id;
+                if ($deal && ! $profile->deal_id) {
+                    $profile->deal_id = $deal->id;
+                }
+                $profile->save();
             }
 
             return $profile;

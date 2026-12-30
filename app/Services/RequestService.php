@@ -289,7 +289,7 @@ class RequestService
         $leadSourceData = app(LeadSourceAttributionValidator::class)->validateForUpdate($department, $request, $data, preserveNullUnknown: true);
 
         $editable = [
-            'customer_id', 'broker_id', 'area_id', 'contact_party',
+            'customer_id', 'broker_id', 'client_nationality', 'area_id', 'contact_party',
             'client_category', 'unit_type', 'unit_type_other', 'budget_declared', 'budget_targeted', 'budget_currency',
             'other_requirements', 'notes',
         ];
@@ -350,6 +350,7 @@ class RequestService
         $rules = [
             'customer_id' => ['nullable', 'integer', Rule::exists($classes['customer']::query()->getModel()->getTable(), 'id')],
             'broker_id' => ['nullable', 'integer', Rule::exists($classes['broker']::query()->getModel()->getTable(), 'id')],
+            'client_nationality' => ['nullable', 'string', 'max:100'],
             'area_id' => [
                 $department === Department::Rental && $serviceType?->includesProperty() === false ? 'nullable' : 'required',
                 'integer',
@@ -567,6 +568,7 @@ class RequestService
         $rules = [
             'customer_id' => ['nullable', 'integer', Rule::exists($classes['customer']::query()->getModel()->getTable(), 'id')],
             'broker_id' => ['nullable', 'integer', Rule::exists($classes['broker']::query()->getModel()->getTable(), 'id')],
+            'client_nationality' => ['nullable', 'string', 'max:100'],
             'area_id' => [
                 $department === Department::Rental && $serviceType?->includesProperty() === false ? 'nullable' : 'required',
                 'integer',
@@ -1067,6 +1069,30 @@ class RequestService
             app(WorkflowNotificationService::class)->notifyRequestClosed($request, $auditEvent);
 
             return $request;
+        });
+    }
+
+    /**
+     * Atomically close a property request as successful and create its deal.
+     *
+     * @param  array<string, mixed>  $closeData
+     * @param  array<string, mixed>  $dealData
+     */
+    public function closeWithDeal(User $actor, Department $department, int $requestId, array $closeData, array $dealData): Model
+    {
+        return DB::transaction(function () use ($actor, $department, $requestId, $closeData, $dealData): Model {
+            $request = $this->close($actor, $department, $requestId, [
+                ...$closeData,
+                'outcome' => RequestOutcome::Successful->value,
+            ]);
+
+            if ($request instanceof RentalRequest && ! $request->includesPropertyRental()) {
+                throw ValidationException::withMessages(['deal' => 'لا يمكن إنشاء صفقة عقارية من طلب سيارة فقط.']);
+            }
+
+            app(DealService::class)->createFromRequest($actor, $department, (int) $request->getKey(), $dealData);
+
+            return $request->fresh(['deal']);
         });
     }
 

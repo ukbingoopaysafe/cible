@@ -1594,6 +1594,8 @@ abstract class SectionRequestResource extends Resource
             ->label('إغلاق الطلب')
             ->icon('heroicon-o-check-circle')
             ->color('gray')
+            ->closeModalByClickingAway(false)
+            ->closeModalByEscaping(false)
             ->schema([
                 Placeholder::make('request_identity')
                     ->label('الطلب')
@@ -1627,16 +1629,77 @@ abstract class SectionRequestResource extends Resource
                     ->visible(fn (Get $get): bool => $get('outcome') === RequestOutcome::Unsuccessful->value)
                     ->required(fn (Get $get): bool => $get('outcome') === RequestOutcome::Unsuccessful->value),
                 Textarea::make('outcome_notes')->label('ملاحظات إضافية')->rows(2),
+                DatePicker::make('deal_date')
+                    ->label('تاريخ الصفقة')
+                    ->default(now())
+                    ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                    ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record)),
+                TextInput::make('agreed_total_value')
+                    ->label('القيمة الإجمالية المتفق عليها')
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->maxValue(9999999999999.99)
+                    ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                    ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record)),
+                Select::make('currency')
+                    ->label('العملة')
+                    ->options(['EGP' => 'جنيه مصري', 'USD' => 'دولار أمريكي'])
+                    ->default('EGP')
+                    ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                    ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record)),
+                ...(static::department() === Department::Rental ? [
+                    Select::make('rental_term')
+                        ->label('مدة الإيجار')
+                        ->options(['daily' => 'يومي', 'monthly' => 'شهري', 'half_yearly' => 'نصف سنوي', 'yearly' => 'سنوي'])
+                        ->default(fn (Model $record): ?string => $record->rental_term?->value)
+                        ->live()
+                        ->afterStateUpdated(fn (Set $set, ?string $state) => $set('payment_schedule', $state === 'daily' ? 'daily' : 'monthly'))
+                        ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                        ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record)),
+                    TextInput::make('rental_term_count')
+                        ->label('مدة العقد')
+                        ->numeric()
+                        ->minValue(1)
+                        ->maxValue(120)
+                        ->default(fn (Model $record): ?int => $record->rental_term_count)
+                        ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                        ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record)),
+                    Select::make('payment_schedule')
+                        ->label('دورية الدفع')
+                        ->options(['daily' => 'يومي', 'monthly' => 'شهري'])
+                        ->default(fn (Get $get): string => $get('rental_term') === 'daily' ? 'daily' : 'monthly')
+                        ->visible(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                        ->required(fn (Get $get, Model $record): bool => $get('outcome') === RequestOutcome::Successful->value && static::requestHasPropertyService($record))
+                        ->disabled()
+                        ->dehydrated(),
+                ] : []),
             ])
             ->visible(fn (Model $record): bool => $record->status !== RequestStatus::Closed)
             ->action(function (Model $record, array $data, Schema $schema): void {
                 $actor = auth()->user();
                 abort_unless($actor instanceof User, 403);
-                FilamentValidationHandler::run(
-                    fn () => app(RequestService::class)->close($actor, static::department(), (int) $record->getKey(), $data),
-                    $schema,
-                    'تعذر إغلاق الطلب',
-                );
+                $isSuccessfulProperty = ($data['outcome'] ?? null) === RequestOutcome::Successful->value
+                    && static::requestHasPropertyService($record);
+
+                if ($isSuccessfulProperty) {
+                    FilamentValidationHandler::run(
+                        fn () => app(RequestService::class)->closeWithDeal(
+                            $actor,
+                            static::department(),
+                            (int) $record->getKey(),
+                            $data,
+                            $data,
+                        ),
+                        $schema,
+                        'تعذر إغلاق الطلب وإنشاء الصفقة',
+                    );
+                } else {
+                    FilamentValidationHandler::run(
+                        fn () => app(RequestService::class)->close($actor, static::department(), (int) $record->getKey(), $data),
+                        $schema,
+                        'تعذر إغلاق الطلب',
+                    );
+                }
                 $record->refresh();
             })
             ->successNotificationTitle('تم إغلاق الطلب');
@@ -1648,6 +1711,8 @@ abstract class SectionRequestResource extends Resource
             ->label('إنشاء صفقة')
             ->icon('heroicon-o-banknotes')
             ->color('success')
+            ->closeModalByClickingAway(false)
+            ->closeModalByEscaping(false)
             ->schema([
                 DatePicker::make('deal_date')->label('تاريخ الصفقة')->default(now())->required(),
                 TextInput::make('agreed_total_value')->label('القيمة الإجمالية المتفق عليها')->numeric()->minValue(0.01)->required(),
@@ -1702,6 +1767,8 @@ abstract class SectionRequestResource extends Resource
             ->label('تجديد الإيجار')
             ->icon('heroicon-o-arrow-path')
             ->color('primary')
+            ->closeModalByClickingAway(false)
+            ->closeModalByEscaping(false)
             ->modalHeading('تجديد صفقة الإيجار')
             ->modalDescription('سجّل تجديدًا جديدًا مرتبطًا بالصفقة الأصلية دون إنشاء طلب جديد.')
             ->modalSubmitActionLabel('حفظ التجديد')
