@@ -785,6 +785,104 @@ final class RequestFormSchema
             ->columns(['default' => 1, 'sm' => 2])
             ->visible(fn (?Model $record): bool => filled($record?->outcome));
 
+        $mainComponents[] = Section::make($department === Department::Rental ? 'بيانات الصفقة والتجديدات' : 'بيانات الصفقة')
+            ->icon('heroicon-o-banknotes')
+            ->schema([
+                TextEntry::make('deal.deal_date')
+                    ->label('تاريخ الصفقة')
+                    ->date('d/m/Y')
+                    ->placeholder('—'),
+                TextEntry::make('deal_total_display')
+                    ->label('القيمة الإجمالية')
+                    ->state(fn (?Model $record): string => $record?->deal
+                        ? number_format((float) $record->deal->agreed_total_value, 2).' '.$record->deal->currency
+                        : '—'),
+                TextEntry::make('deal_unit_display')
+                    ->label('الوحدة')
+                    ->state(fn (?Model $record): string => $record?->deal
+                        ? (implode(' — ', array_filter([
+                            $record->deal->unit_type,
+                            $record->deal->unit_area ? $record->deal->unit_area.' م²' : null,
+                            $record->deal->unit_location,
+                            $record->deal->unit_code ? 'كود '.$record->deal->unit_code : null,
+                        ])) ?: '—')
+                        : '—')
+                    ->columnSpanFull(),
+                TextEntry::make('deal_contact_display')
+                    ->label('ممثل التواصل / المندوب')
+                    ->state(fn (?Model $record): string => $record?->deal
+                        ? (implode(' / ', array_filter([
+                            $record->deal->contact_representative,
+                            $record->deal->field_agent_name,
+                        ])) ?: '—')
+                        : '—'),
+                TextEntry::make('deal_context_display')
+                    ->label($department === Department::Rental ? 'مدة العقد ودورية الدفع' : 'بيانات البائع')
+                    ->state(function (?Model $record) use ($department): string {
+                        $deal = $record?->deal;
+                        if (! $deal) {
+                            return '—';
+                        }
+                        if ($department === Department::Rental) {
+                            $terms = ['daily' => 'يومي', 'monthly' => 'شهري', 'half_yearly' => 'نصف سنوي', 'yearly' => 'سنوي'];
+                            $payments = ['daily' => 'يومي', 'monthly' => 'شهري'];
+
+                            return ($terms[$deal->rental_term] ?? '—').' × '.($deal->rental_term_count ?? '—').' — سداد '.($payments[$deal->payment_schedule] ?? '—');
+                        }
+
+                        return implode(' — ', array_filter([$deal->seller_name, $deal->seller_phone])) ?: '—';
+                    }),
+                ...($department === Department::Rental ? [
+                    TextEntry::make('deal.effective_end_date')
+                        ->label('تاريخ نهاية الإيجار الفعلي')
+                        ->date('d/m/Y')
+                        ->placeholder('—'),
+                ] : []),
+                TextEntry::make('deal_commissions_display')
+                    ->label('اتفاقات العمولة')
+                    ->state(fn (?Model $record): string => $record?->deal?->commissions
+                        ?->map(fn (Model $c): string => $c->payer.' → '.$c->recipient.': '.($c->calculation_type === 'percentage' ? $c->agreed_value.'%' : $c->agreed_value.' '.$record->deal->currency).($c->conditions ? ' ('.$c->conditions.')' : ''))
+                        ->implode("\n") ?: 'لا توجد اتفاقات مسجلة')
+                    ->columnSpanFull(),
+                TextEntry::make('deal.notes')
+                    ->label('ملاحظات الصفقة')
+                    ->placeholder('—')
+                    ->columnSpanFull(),
+                ...($department === Department::Rental ? [
+                    TextEntry::make('deal_renewals_display')
+                        ->label('سجل التجديدات')
+                        ->html()
+                        ->state(function (?Model $record): string {
+                            $deal = $record?->deal;
+                            if (! $deal) {
+                                return '—';
+                            }
+
+                            $deal->loadMissing('renewals.creator');
+                            if ($deal->renewals->isEmpty()) {
+                                return 'لا توجد تجديدات مسجلة';
+                            }
+
+                            $terms = ['daily' => 'يومي', 'monthly' => 'شهري', 'half_yearly' => 'نصف سنوي', 'yearly' => 'سنوي'];
+                            $payments = ['daily' => 'يومي', 'monthly' => 'شهري'];
+
+                            return $deal->renewals->map(function (Model $renewal) use ($terms, $payments): string {
+                                $date = e($renewal->renewal_date?->format('d/m/Y') ?? '—');
+                                $term = e(($terms[$renewal->rental_term] ?? $renewal->rental_term).' × '.$renewal->rental_term_count);
+                                $payment = e($payments[$renewal->payment_schedule] ?? $renewal->payment_schedule);
+                                $value = e(number_format((float) $renewal->agreed_total_value, 2).' '.$renewal->currency);
+                                $creator = e($renewal->creator?->name ?? '—');
+                                $notes = filled($renewal->notes) ? '<div class="text-xs text-gray-500 mt-1">'.nl2br(e($renewal->notes)).'</div>' : '';
+
+                                return "<div class=\"py-2 border-b border-gray-200 last:border-b-0\"><div class=\"font-medium\">{$date} — {$term} — سداد {$payment} — {$value}</div><div class=\"text-xs text-gray-500\">بواسطة: {$creator}</div>{$notes}</div>";
+                            })->implode('');
+                        })
+                        ->columnSpanFull(),
+                ] : []),
+            ])
+            ->columns(['default' => 1, 'sm' => 2])
+            ->visible(fn (?Model $record): bool => $record?->deal !== null);
+
         $sidebarComponents = [
             Section::make('حالة الطلب')
                 ->icon('heroicon-o-arrow-path')
